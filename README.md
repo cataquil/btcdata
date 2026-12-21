@@ -1,5 +1,7 @@
 # btcdata: BTC liquidation, order-flow and open-interest logger
 
+[![tests](https://github.com/cataquil/btcdata/actions/workflows/tests.yml/badge.svg)](https://github.com/cataquil/btcdata/actions/workflows/tests.yml)
+
 Background loggers that record Bitcoin derivatives market data from public exchange APIs into a local
 SQLite database, a small local web server with two live dashboards, and research scripts that rebuild
 historical order books around liquidation flushes.
