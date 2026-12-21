@@ -1,0 +1,6 @@
+# Core: every logger, the web server and the research scripts
+websockets>=12
+
+# Optional
+orjson>=3.9        # faster JSON parsing in quotes/okx_quote_history.py (falls back to the standard json module)
+openpyxl>=3.1      # only for dashboard/build_sheet.py (Excel/Google Sheets export)

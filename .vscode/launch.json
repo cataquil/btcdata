@@ -1,0 +1,64 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "btc_server (web pages on :8000)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/btc_server.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "liq_stream (BTC liquidations)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/liq_stream.py",
+      "args": ["BTCUSDT", "--csv", "data/liquidations.csv"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "spot_monitor (spot + perp flow)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/spot_monitor.py",
+      "args": ["--csv"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "hl_liq_levels (Hyperliquid map)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/hl_liq_levels.py",
+      "args": ["--range-pct", "50"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "oi_logger (open interest)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/oi_logger.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "perp_monitor (terminal tape)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/perp_monitor.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "compare_samples (flush comparison)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/quotes/compare_samples.py",
+      "cwd": "${workspaceFolder}/quotes",
+      "console": "integratedTerminal"
+    }
+  ]
+}

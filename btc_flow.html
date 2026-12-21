@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTC Flow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+/* Live BTC liquidations + spot/perp taker flow. Same dark desk look as trader_watch.html. */
+:root {
+  --bg: #0d1117; --panel: #141a22; --panel-2: #1a222c; --line: #263040; --fg: #dbe3ec; --muted: #8494a7;
+  --accent: #6cb6ff; --buy: #3fb68b; --buy-bg: rgba(63,182,139,.14); --sell: #f0616d; --sell-bg: rgba(240,97,109,.14);
+  --warn: #e3b341; --grid: rgba(132,148,167,.13); --new: rgba(108,182,255,.16);
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--sans); }
+.wrap { max-width: 1900px; margin: 0 auto; padding: 16px 16px 40px; display: grid; gap: 16px; }
+h1 { font-size: 18px; font-weight: 600; margin: 0; }
+h2 { font-size: 12px; font-weight: 600; margin: 0; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.mono, td { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+button, select { font: inherit; font-size: 13px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--accent); }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { background: rgba(108,182,255,.18); border-color: var(--accent); }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.top-left { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; }
+.price { font-family: var(--mono); font-size: 20px; font-weight: 600; }
+.feeds { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); }
+.feed { display: inline-flex; align-items: center; gap: 5px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.feed[data-s="live"] .dot { background: var(--buy); }
+.feed[data-s="down"] .dot { background: var(--sell); }
+.feed[data-s="blocked"] .dot { background: #4a5566; }
+.controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+a.btn { font-size: 13px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; text-decoration: none; }
+a.btn:hover { border-color: var(--muted); }
+.controls .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.stat { background: var(--panel); padding: 10px 14px; display: grid; gap: 2px; }
+.stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.stat .v { font-family: var(--mono); font-size: 18px; font-weight: 500; }
+.stat .s { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: grid; min-width: 0; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.panel-head .meta { font-size: 12px; color: var(--muted); }
+.chart { position: relative; padding: 6px 4px 4px; touch-action: pan-y; user-select: none; }
+.zoom button { min-width: 32px; padding: 4px 8px; font-family: var(--mono); }
+.hint { font-size: 11.5px; color: var(--muted); padding: 0 14px 10px; }
+.chart svg { display: block; width: 100%; }
+.chart text { fill: var(--muted); font: 11px var(--mono); }
+.chart .lbl { fill: var(--fg); font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .06em; }
+.chart .grid line { stroke: var(--grid); }
+.chart .zero { stroke: var(--muted); stroke-opacity: .5; }
+.chart .cross { stroke: var(--muted); stroke-dasharray: 3 3; }
+.tip { position: absolute; pointer-events: none; background: #0b0f15; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: 12px/1.5 var(--mono); white-space: nowrap; z-index: 2; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+.tip .h { color: var(--muted); }
+
+.main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 1200px) { .main { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* narrow table panels: tighter cells and no BTC size column (the $ value stays) */
+.main .panel { container-type: inline-size; }
+@container (max-width: 460px) { th { padding: 7px 5px; } td { padding: 5px 5px; font-size: 11.5px; } .chip { padding: 1px 4px; font-size: 10px; }
+  th:nth-child(4), td:nth-child(4) { display: none; } }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.scroll { overflow: auto; max-height: 560px; }
+.empty { padding: 24px 14px; color: var(--muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th { font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); }
+td { padding: 6px 10px; text-align: right; border-bottom: 1px solid rgba(38,48,64,.6); white-space: nowrap; }
+th.l, td.l { text-align: left; }
+tr.new td { animation: flash 2.5s ease-out; }
+@keyframes flash { from { background: var(--new); } to { background: transparent; } }
+tr.big td { font-weight: 600; }
+.chip { display: inline-block; font: 600 10.5px var(--sans); letter-spacing: .05em; padding: 2px 6px; border-radius: 4px; text-transform: uppercase; }
+.chip.buy { color: var(--buy); background: var(--buy-bg); }
+.chip.sell { color: var(--sell); background: var(--sell-bg); }
+.pos { color: var(--buy); } .neg { color: var(--sell); } .dim { color: var(--muted); }
+.lv { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0; }
+@media (max-width: 900px) { .lv { grid-template-columns: minmax(0, 1fr); } }
+.lv-side { border-left: 1px solid var(--line); padding: 12px 14px; display: grid; gap: 12px; align-content: start; }
+@media (max-width: 900px) { .lv-side { border-left: 0; border-top: 1px solid var(--line); } }
+.lv-num .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.lv-num .v { font-family: var(--mono); font-size: 18px; font-weight: 500; }
+.lv-num .s { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); padding: 0 14px 10px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.note { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 0; max-width: 110ch; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="top-left">
+      <h1>BTC Flow</h1>
+      <span class="price" id="price">—</span>
+      <span class="dim mono" id="premium" title="Coinbase BTC-USD last trade minus Bybit BTCUSDT spot last trade">Coinbase premium —</span>
+    </div>
+    <div class="controls">
+      <span class="dim" style="font-size:12px">Bars</span>
+      <button data-tf="1" aria-pressed="true" title="1-minute bars, last hour">1m</button><button data-tf="5" title="5-minute bars, last 6 hours">5m</button><button data-tf="15" title="15-minute bars, last 16 hours">15m</button><button data-tf="60" title="1-hour bars, last 48 hours">1h</button><button data-tf="240" title="4-hour bars, last 7 days">4h</button>
+      <span class="sep"></span>
+      <a class="btn" href="/map" title="Hyperliquid liquidation map: clusters up to ±50% from price">Liquidation map ↗</a>
+    </div>
+  </div>
+  <div class="feeds" id="feeds"></div>
+
+  <div class="strip">
+    <div class="stat"><span class="k">Longs liquidated</span><span class="v neg" id="sLiqL">—</span><span class="s" id="sLiqLn"></span></div>
+    <div class="stat"><span class="k">Shorts liquidated</span><span class="v pos" id="sLiqS">—</span><span class="s" id="sLiqSn"></span></div>
+    <div class="stat"><span class="k">Spot taker net</span><span class="v" id="sSpot">—</span><span class="s" id="sSpotv"></span></div>
+    <div class="stat"><span class="k">Perp taker net</span><span class="v" id="sPerp">—</span><span class="s" id="sPerpv"></span></div>
+    <div class="stat"><span class="k">Price change</span><span class="v" id="sChg">—</span><span class="s" id="sRange"></span></div>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head"><h2 id="chartTitle">Per minute</h2><span class="meta" id="chartMeta"></span>
+      <div class="controls zoom"><button id="zoomOut" title="Zoom out: more, thinner bars">−</button><button id="zoomIn" title="Zoom in: fewer, wider bars">+</button><button id="liveBtn" hidden title="Jump back to the latest minute">Back to live ▸</button></div></div>
+    <div class="chart" id="chart"></div>
+    <div class="hint">Drag the chart to scroll back in time · zoom with the + / − buttons, a trackpad pinch, or by dragging the time axis left/right · the mouse wheel scrolls the page · double-click to go back to live</div>
+  </section>
+
+  <section class="panel" id="lvPanel">
+    <div class="panel-head"><h2>Hyperliquid liquidation levels</h2><span class="meta" id="lvMeta">Open http://localhost:8000 to see these (they come from the database)</span>
+      <div class="controls"><span class="dim" style="font-size:12px">Range</span>
+        <button data-lvr="3">±3%</button><button data-lvr="6" aria-pressed="true">±6%</button><button data-lvr="10">±10%</button><button data-lvr="15">±15%</button>
+        <span class="sep"></span><span class="dim" style="font-size:12px">Compare with</span>
+        <select id="lvAgo"><option value="1">1h ago</option><option value="6" selected>6h ago</option><option value="24">24h ago</option></select></div></div>
+    <div class="lv">
+      <div class="chart" id="lvChart"></div>
+      <div class="lv-side">
+        <div class="lv-num"><div class="k">Longs liquidated within 5% below</div><div class="v neg" id="lvLong">—</div><div class="s" id="lvLongS"></div></div>
+        <div class="lv-num"><div class="k">Shorts liquidated within 5% above</div><div class="v pos" id="lvShort">—</div><div class="s" id="lvShortS"></div></div>
+        <div><div class="lv-num"><div class="k">Within 5% over the last 48 hours</div></div><div class="chart" id="lvHist" style="padding:4px 0 0"></div></div>
+      </div>
+    </div>
+    <div class="legend"><span><i style="background:var(--sell)"></i>Longs liquidated at this price (forced selling if price falls there)</span><span><i style="background:var(--buy)"></i>Shorts liquidated (forced buying if price rises there)</span><span><i style="border:1px solid var(--muted)"></i>Same bucket at the comparison time</span><span>Dashed line: price at the report</span></div>
+  </section>
+
+  <div class="main">
+    <section class="panel">
+      <div class="panel-head"><h2>Liquidations</h2>
+        <div class="controls"><span class="dim" style="font-size:12px">Min</span>
+          <select id="liqMin"><option value="0">all</option><option value="10000" selected>$10k</option><option value="100000">$100k</option><option value="1000000">$1M</option></select></div>
+      </div>
+      <div class="scroll"><table><thead><tr><th class="l">Time</th><th class="l">Exchange</th><th class="l">Liquidated</th><th>Size BTC</th><th>Price</th><th>Value</th></tr></thead><tbody id="liqBody"></tbody></table>
+        <div class="empty" id="liqEmpty">Waiting for liquidations…</div></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Large spot trades</h2>
+        <div class="controls"><span class="dim" style="font-size:12px">Min</span>
+          <select id="spotMin"><option value="10000">$10k</option><option value="50000" selected>$50k</option><option value="100000">$100k</option><option value="250000">$250k</option><option value="1000000">$1M</option></select></div>
+      </div>
+      <div class="scroll"><table><thead><tr><th class="l">Time</th><th class="l">Venue</th><th class="l">Taker</th><th>Size BTC</th><th>Price</th><th>Value</th></tr></thead><tbody id="spotBody"></tbody></table>
+        <div class="empty" id="spotEmpty">Waiting for spot trades…</div></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Large perp trades</h2>
+        <div class="controls"><span class="dim" style="font-size:12px">Min</span>
+          <select id="perpMin"><option value="100000">$100k</option><option value="250000">$250k</option><option value="500000" selected>$500k</option><option value="1000000">$1M</option><option value="5000000">$5M</option></select></div>
+      </div>
+      <div class="scroll"><table><thead><tr><th class="l">Time</th><th class="l">Venue</th><th class="l">Taker</th><th>Size BTC</th><th>Price</th><th>Value</th></tr></thead><tbody id="perpBody"></tbody></table>
+        <div class="empty" id="perpEmpty">Waiting for perp trades…</div></div>
+    </section>
+  </div>
+
+  <p class="note">Live from the exchanges' public websockets while this page is open; times are your local time. Liquidations: Binance and OKX (each sends at most one per second, so they undercount in cascades), Bybit and Gate (every liquidation), Hyperliquid (only fills taken by its HLP vaults), and from the logger's database every 30 seconds Bitget (largest long and short per second). Spot: Coinbase BTC-USD, Bybit and Binance BTCUSDT (Binance is blocked in the US without a VPN) and Hyperliquid UBTC. Taker net = market buys minus market sells. Open interest = BTC in open USDT-perp positions on Binance, Bybit and OKX added up (oi_logger.py, every minute; 5-minute history before Dec 17; from Dec 12, when OKX's history starts). Falling taker net with rising open interest = new shorts opening; with falling open interest = longs closing. Perp net covers Binance, Bybit, OKX, Gate, Bitget and Hyperliquid BTC perps live; once each minute is finished the logger's saved totals replace the page's own count. Large perp trades: taker orders of $100k and up (fills with the same venue, time and side grouped into one order), all six venues live; the background logger saves them from $100k. The background loggers keep writing the CSVs whether or not this page is open; opened from <span class="mono">http://localhost:8000</span> (btc_server.py) the page loads everything in the database (up to 90 days) and tops up every 30 s, including Binance spot even when this browser is blocked from it; opened as a file it shows only what arrives while it is open.</p>
+</div>
+
+<script>
+'use strict';
+const HLP = ['0xdfc24b077bc1425ad1dea75bcb6f8158e10df303','0x010461c14e146ac35fe42271bdc1134ee31c703a','0x2e3d94f0562703b25c83308a05046ddaf9a8dd14','0x2ed5c4484ea3ff8b57d5f2fb152a40d9f2b68308','0x31ca8395cf837de08b24da3f660e77761dfb974b','0x469f690213c467c39a23efacfd2816896009d7d8','0x5e177e5e39c0f4e421f5865a6d8beed8d921cb70','0xb0a55f13d22f66e6d495ac98113841b2326e9540'];
+const KEEP_MIN = 1440 * 90;          // minutes of history kept (everything in the database, up to 90 days)
+const MAX_ROWS = 400;                // table rows shown
+
+const S = { liqs: [], liqKeys: new Set(), spot: [], spotKeys: new Set(), perp: [], perpKeys: new Set(), newPerp: 0, minutes: new Map(), count: 60, end: null, hoverPt: null, layout: null, loadMsg: '', price: null, cb: null, bySpot: null, dirty: true, newLiq: 0, newSpot: 0 };
+
+// ---------- formatting ----------
+const $ = (id) => document.getElementById(id);
+const fmtUsd = (v) => { const a = Math.abs(v), s = v < 0 ? '−' : ''; return a >= 1e9 ? `${s}$${(a / 1e9).toFixed(2)}B` : a >= 1e6 ? `${s}$${(a / 1e6).toFixed(a >= 1e8 ? 0 : 1)}M` : a >= 1e3 ? `${s}$${(a / 1e3).toFixed(0)}k` : `${s}$${a.toFixed(0)}`; };
+const fmtSigned = (v) => (v > 0 ? '+' : '') + fmtUsd(v);
+const fmtPx = (v) => v == null ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: v < 1000 ? 2 : 0 });
+const fmtTime = (t) => new Date(t).toLocaleTimeString('en-US', { hour12: false });
+const fmtHM = (t) => new Date(t).toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
+const fmtDayHM = (t) => new Date(t).toLocaleString('en-US', { hour12: false, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const cls = (v) => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+
+// ---------- data ----------
+function minute(t) {
+  const k = Math.floor(t / 60000) * 60000;
+  let m = S.minutes.get(k);
+  if (!m) { m = { t: k, liqL: 0, liqS: 0, nL: 0, nS: 0, sb: 0, ss: 0, pb: 0, ps: 0, close: null, csv: false }; S.minutes.set(k, m); }
+  return m;
+}
+// The same liquidation can arrive from several sources (live feed, CSV, database). Identical
+// rows within one source are real (Bybit sends several fills per second), so the k-th copy of a
+// key from a source is only added if fewer than k copies are already stored.
+const LIQN = new Map(), LIQSRC = { live: new Map(), csv: new Map(), db: new Map() };
+function addLiq(t, ex, long, qty, px, src = 'live') {
+  const fromCsv = src !== 'live';
+  const key = `${Math.floor(t / 1000)}|${ex}|${long ? 'L' : 'S'}|${(+qty).toFixed(4)}|${(+px).toFixed(1)}`;
+  const seen = LIQSRC[src], k = (seen.get(key) || 0) + 1;
+  seen.set(key, k);
+  if (k <= (LIQN.get(key) || 0)) return;
+  LIQN.set(key, k);
+  const usd = qty * px;
+  S.liqs.push({ t, ex, long, qty, px, usd, isNew: !fromCsv });
+  const m = minute(t);
+  if (long) { m.liqL += usd; m.nL++; } else { m.liqS += usd; m.nS++; }
+  if (!fromCsv) S.newLiq++;
+  S.dirty = true;
+}
+function addFlow(market, t, buy, usd, px) {
+  const m = minute(t);
+  if (m.csv) return;                     // this minute already came complete from the CSV
+  if (market === 'spot') { if (buy) m.sb += usd; else m.ss += usd; }
+  else { if (buy) m.pb += usd; else m.ps += usd; m.close = px; }
+  S.dirty = true;
+}
+// spot taker orders: fills with the same key within 150 ms are one order
+const pending = new Map();
+function spotFill(ex, key, t, buy, qty, px) {
+  addFlow('spot', t, buy, qty * px, px);
+  const k = `${ex}|${key}|${buy}`;
+  const p = pending.get(k);
+  if (p) { p.qty += qty; p.usd += qty * px; p.fills++; return; }
+  pending.set(k, { t, ex, buy, qty, usd: qty * px, fills: 1 });
+  setTimeout(() => {
+    const o = pending.get(k); pending.delete(k);
+    if (o.usd >= 10000) { o.px = o.usd / o.qty; o.isNew = true; o.live = true; S.spotKeys.add(`${o.ex}|${o.t}|${Math.round(o.usd)}`); S.spot.push(o); S.newSpot++; S.dirty = true; }
+  }, 150);
+}
+// perp taker orders: fills with the same venue, timestamp and side within 150 ms are one order
+const PERP_MIN = 100000, perpPending = new Map();
+function perpFill(ex, t, buy, qty, px) {
+  addFlow('perp', t, buy, qty * px, px);
+  const k = `${ex}|${t}|${buy}`, p = perpPending.get(k);
+  if (p) { p.qty += qty; p.usd += qty * px; p.fills++; p.seen = Date.now(); return; }
+  perpPending.set(k, { t, ex, buy, qty, usd: qty * px, fills: 1, seen: Date.now() });
+}
+setInterval(() => {
+  const cut = Date.now() - 150;
+  for (const [k, o] of perpPending) {
+    if (o.seen > cut) continue;
+    perpPending.delete(k);
+    if (o.usd < PERP_MIN) continue;
+    o.px = o.usd / o.qty; o.isNew = true; o.live = true; delete o.seen;
+    S.perpKeys.add(`${o.ex}|${o.t}|${Math.round(o.usd)}`); S.perp.push(o); S.newPerp++; S.dirty = true;
+  }
+}, 100);
+function prune() {
+  const cut = Date.now() - KEEP_MIN * 60000;
+  for (const k of S.minutes.keys()) if (k < cut) S.minutes.delete(k);
+  for (const k of ['liqs', 'spot', 'perp']) if (S[k].length > 600000) S[k].splice(0, S[k].length - 600000);
+}
+
+// ---------- feeds ----------
+const FEEDS = {};
+const PAGE_START = Date.now();
+function feedStatus(name, s) {
+  let el = FEEDS[name];
+  if (!el) {
+    el = document.createElement('span'); el.className = 'feed';
+    el.append(Object.assign(document.createElement('i'), { className: 'dot' }), document.createTextNode(name));
+    $('feeds').append(el); FEEDS[name] = el;
+  }
+  el.dataset.s = s;
+  el.title = { live: 'connected', down: 'reconnecting', blocked: 'blocked from this connection (needs a VPN); retrying every 5 minutes', wait: 'connecting' }[s] || s;
+}
+function connect(name, url, onOpen, onMsg, ping) {
+  feedStatus(name, 'wait');
+  let opened = false, timer = null;
+  const ws = new WebSocket(url);
+  const pingText = () => { const m = typeof ping.msg === 'function' ? ping.msg() : ping.msg; return typeof m === 'string' ? m : JSON.stringify(m); };
+  ws.onopen = () => { opened = true; feedStatus(name, 'live'); onOpen && onOpen(ws); if (ping) timer = setInterval(() => ws.readyState === 1 && ws.send(pingText()), ping.every); };
+  ws.onmessage = (ev) => { if (ev.data === 'pong') return; try { onMsg(JSON.parse(ev.data)); } catch (e) { console.warn(name, e); } };
+  ws.onclose = () => {
+    clearInterval(timer);
+    // a connection refused before opening (Binance spot from the US) gets a long back-off
+    feedStatus(name, opened ? 'down' : (name === 'Binance spot' ? 'blocked' : 'down'));
+    setTimeout(() => connect(name, url, onOpen, onMsg, ping), !opened && name === 'Binance spot' ? 300000 : 3000);
+  };
+  ws.onerror = () => ws.close();
+}
+const send = (ws, o) => ws.send(JSON.stringify(o));
+
+// Binance perps: liquidations + trades
+connect('Binance', 'wss://fstream.binance.com/market/stream?streams=btcusdt@forceOrder/btcusdt@aggTrade', null, (m) => {
+  const d = m.data; if (!d) return;
+  if (d.e === 'forceOrder') { const o = d.o; addLiq(o.T, 'Binance', o.S === 'SELL', +o.z || +o.q, +o.ap || +o.p); }
+  else if (d.e === 'aggTrade') perpFill('Binance', d.T, !d.m, +d.q, +d.p);
+});
+// Bybit perps: liquidations + trades + ticker
+connect('Bybit', 'wss://stream.bybit.com/v5/public/linear', (ws) => send(ws, { op: 'subscribe', args: ['allLiquidation.BTCUSDT', 'publicTrade.BTCUSDT', 'tickers.BTCUSDT'] }), (m) => {
+  if (!m.topic) return;
+  if (m.topic.startsWith('allLiquidation')) for (const d of m.data) addLiq(d.T, 'Bybit', d.S === 'Buy', +d.v, +d.p);
+  else if (m.topic.startsWith('publicTrade')) for (const d of m.data) perpFill('Bybit', d.T, d.S === 'Buy', +d.v, +d.p);
+  else if (m.topic.startsWith('tickers') && m.data.lastPrice) { S.price = +m.data.lastPrice; S.dirty = true; }
+}, { msg: { op: 'ping' }, every: 20000 });
+// Hyperliquid: HLP liquidation fills, BTC perp trades, UBTC spot trades
+const hlSeen = new Set(), hlSnap = new Set();
+connect('Hyperliquid', 'wss://api.hyperliquid.xyz/ws', (ws) => {
+  for (const a of HLP) send(ws, { method: 'subscribe', subscription: { type: 'userFills', user: a } });
+  send(ws, { method: 'subscribe', subscription: { type: 'trades', coin: 'BTC' } });
+  send(ws, { method: 'subscribe', subscription: { type: 'trades', coin: '@142' } });
+}, (m) => {
+  if (m.channel === 'userFills') {
+    if (m.data.isSnapshot) return;
+    for (const f of m.data.fills || []) {
+      if (!f.liquidation || f.coin !== 'BTC' || hlSeen.has(f.tid)) continue;
+      hlSeen.add(f.tid);
+      addLiq(f.time, f.liquidation.method === 'backstop' ? 'HL-bkstp' : 'HL-mkt', f.side === 'B', +f.sz, +f.px);
+    }
+  } else if (m.channel === 'trades' && m.data.length) {
+    const coin = m.data[0].coin;
+    if (!hlSnap.has(coin)) { hlSnap.add(coin); return; }   // first message = recent history
+    for (const d of m.data) {
+      const q = +d.sz, p = +d.px;
+      if (coin === 'BTC') perpFill('Hyperliquid', d.time, d.side === 'B', q, p);
+      else spotFill('Hyperliquid', d.time, d.time, d.side === 'B', q, p);
+    }
+  }
+}, { msg: { method: 'ping' }, every: 30000 });
+// OKX perps: trades (every taker order, real time) + liquidations (at most one per second per
+// contract, like Binance). BTC-USDT-SWAP contract = 0.01 BTC. OKX replays about the last hour of
+// liquidations on every (re)connect: skip anything from before this page opened, and repeats.
+const OKX_CT = 0.01, okxLiqSeen = new Set();
+connect('OKX', 'wss://ws.okx.com:443/ws/v5/public', (ws) => send(ws, { op: 'subscribe', args: [
+  { channel: 'trades', instId: 'BTC-USDT-SWAP' }, { channel: 'liquidation-orders', instType: 'SWAP' }] }), (m) => {
+  if (!m.arg || !m.data) return;
+  if (m.arg.channel === 'trades') { for (const d of m.data) perpFill('OKX', +d.ts, d.side === 'buy', +d.sz * OKX_CT, +d.px); return; }
+  for (const d of m.data) {
+    if (d.instId !== 'BTC-USDT-SWAP') continue;
+    for (const x of d.details || []) {
+      const k = `${x.ts}|${x.side}|${x.sz}|${x.bkPx}`;
+      if (+x.ts < PAGE_START - 5000 || okxLiqSeen.has(k)) continue;
+      okxLiqSeen.add(k);
+      addLiq(+x.ts, 'OKX', x.posSide === 'long' || (x.posSide === 'net' && x.side === 'sell'), +x.sz * OKX_CT, +x.bkPx);
+    }
+  }
+}, { msg: 'ping', every: 20000 });
+// Gate perps: trades + every liquidation (batched each second). BTC_USDT contract = 0.0001 BTC;
+// size > 0 = taker bought; on liquidations size < 0 = a long liquidated.
+const GATE_CT = 0.0001;
+connect('Gate', 'wss://fx-ws.gateio.ws/v4/ws/usdt', (ws) => {
+  const now = Math.floor(Date.now() / 1000);
+  send(ws, { time: now, channel: 'futures.trades', event: 'subscribe', payload: ['BTC_USDT'] });
+  send(ws, { time: now, channel: 'futures.public_liquidates', event: 'subscribe', payload: ['BTC_USDT'] });
+}, (m) => {
+  if (m.event !== 'update' || !Array.isArray(m.result)) return;
+  if (m.channel === 'futures.trades') for (const d of m.result) { const s = +d.size; perpFill('Gate', Math.floor(+d.create_time_ms), s > 0, Math.abs(s) * GATE_CT, +d.price); }
+  else if (m.channel === 'futures.public_liquidates') for (const x of m.result) { const s = +x.size; addLiq(+x.time, 'Gate', s < 0, Math.abs(s) * GATE_CT, +x.price); }
+}, { msg: () => ({ time: Math.floor(Date.now() / 1000), channel: 'futures.ping' }), every: 20000 });
+// Bitget perps: trades only (its liquidation feed sends just the largest long and short each
+// second; those still come from the logger's database every 30 s)
+connect('Bitget', 'wss://ws.bitget.com/v2/ws/public', (ws) => send(ws, { op: 'subscribe', args: [{ instType: 'USDT-FUTURES', channel: 'trade', instId: 'BTCUSDT' }] }), (m) => {
+  if (!m.arg || m.arg.channel !== 'trade' || m.action !== 'update') return;   // skip the snapshot of past trades
+  for (const d of m.data || []) perpFill('Bitget', +d.ts, d.side === 'buy', +d.size, +d.price);
+}, { msg: 'ping', every: 25000 });
+// Coinbase spot (side = maker side, so flip it)
+connect('Coinbase', 'wss://ws-feed.exchange.coinbase.com', (ws) => send(ws, { type: 'subscribe', product_ids: ['BTC-USD'], channels: ['matches'] }), (d) => {
+  if (d.type !== 'match') return;
+  const p = +d.price; S.cb = p;
+  spotFill('Coinbase', d.taker_order_id, Date.parse(d.time), d.side === 'sell', +d.size, p);
+});
+// Bybit spot
+connect('Bybit spot', 'wss://stream.bybit.com/v5/public/spot', (ws) => send(ws, { op: 'subscribe', args: ['publicTrade.BTCUSDT'] }), (m) => {
+  if (!m.topic) return;
+  for (const d of m.data) { const p = +d.p; S.bySpot = p; spotFill('Bybit', d.T, d.T, d.S === 'Buy', +d.v, p); }
+}, { msg: { op: 'ping' }, every: 20000 });
+// Binance spot (blocked in the US without a VPN)
+connect('Binance spot', 'wss://stream.binance.com:9443/ws/btcusdt@aggTrade', null, (d) => {
+  if (d.e === 'aggTrade') spotFill('Binance', d.T, d.T, !d.m, +d.q, +d.p);
+});
+
+// ---------- database history (when opened from btc_server.py at http://localhost:8000) ----------
+// Loads everything (up to 90 days) from data\btc.db, then every 30 s adds what the background loggers wrote
+// since. Finished minutes from the database replace the live tally (the logger also has Binance
+// spot, which this browser may be blocked from).
+const DBSYNC = { liq: null, spot: null, perp: null, flowSince: null, first: true };
+// A stored spot order (CSV or database) may already be on the page from the live feed, which
+// groups fills slightly differently, so match on venue, time within 1.5 s and size within 2%.
+function orderKnown(kind, ex, t, usd) {
+  if (S[kind + 'Keys'].has(`${ex}|${t}|${Math.round(usd)}`)) return true;
+  if (t < PAGE_START - 5000) return false;          // older than the live feed on this page
+  for (const o of S[kind]) if (o.live && o.ex === ex && Math.abs(o.t - t) < 1500 && Math.abs(o.usd - usd) <= usd * 0.02) return true;
+  return false;
+}
+function addStoredOrder(kind, t, ex, buy, qty, px, usd, fills) {
+  if (orderKnown(kind, ex, t, usd)) return false;
+  S[kind + 'Keys'].add(`${ex}|${t}|${Math.round(usd)}`);
+  S[kind].push({ t, ex, buy, qty, px, usd, fills, isNew: false });
+  return true;
+}
+const addStoredSpot = (...a) => addStoredOrder('spot', ...a);
+async function dbSync() {
+  const q = DBSYNC.first ? 'hours=' + KEEP_MIN / 60
+    : `liq_after=${DBSYNC.liq}&spot_after=${DBSYNC.spot}&perp_after=${DBSYNC.perp}&flow_since=${DBSYNC.flowSince}`;
+  try {
+    const r = await fetch('/api/history?' + q, { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    for (const [t, ex, long, qty, px] of d.liqs) addLiq(t, ex, long, qty, px, 'db');
+    let ns = 0;
+    for (const [t, ex, buy, qty, px, usd, fills] of d.spot) if (addStoredSpot(t, ex, buy, qty, px, usd, fills)) ns++;
+    if (ns) S.spot.sort((a, b) => a.t - b.t);
+    let np = 0;
+    for (const [t, ex, buy, qty, px, usd, fills] of d.perp || []) if (addStoredOrder('perp', t, ex, buy, qty, px, usd, fills)) np++;
+    if (np) { S.perp.sort((a, b) => a.t - b.t); S.forceTables = true; }
+    if (d.liqs.length) S.liqs.sort((a, b) => a.t - b.t);
+    for (const [t, btc, by] of d.oi || []) S.oi.set(t, { btc, by });
+    let last = DBSYNC.flowSince || 0;
+    for (const [t, sb, ss, pb, ps, close] of d.flow) {
+      Object.assign(minute(t), { sb, ss, pb, ps, close: close ?? minute(t).close, csv: true });
+      last = Math.max(last, t);
+    }
+    DBSYNC.liq = d.liq_after; DBSYNC.spot = d.spot_after; DBSYNC.perp = d.perp_after ?? 0;
+    DBSYNC.flowSince = last - 5 * 60000;          // re-read the last few minutes (late parts)
+    if (DBSYNC.first) {
+      // the oldest data the page has: lets the view scroll back to it
+      const firsts = [d.flow[0]?.[0], d.liqs.reduce((a, l) => Math.min(a, l[0]), Infinity)].filter((v) => v > 0 && v < Infinity);
+      if (firsts.length) S.histStart = Math.min(...firsts);
+      S.loadMsg = `Loaded from database: ${d.liqs.length.toLocaleString()} liquidations, ${d.spot.length.toLocaleString()} spot trades, ${(d.perp || []).length.toLocaleString()} perp trades, ${d.flow.length.toLocaleString()} minutes of flow`;
+      DBSYNC.first = false;
+    }
+    feedStatus('Database', 'live');
+    S.dirty = true;
+  } catch (e) {
+    console.warn('database', e);
+    feedStatus('Database', 'down');
+  }
+}
+if (location.protocol.startsWith('http')) {
+  feedStatus('Database', 'wait');
+  dbSync();
+  setInterval(dbSync, 30000);
+}
+
+// ---------- rendering ----------
+// S.tf = minutes per bar (1, 5, 15 or 60); S.count = bars on screen
+const MIN_BARS = 5, BAR_CAP = 3000, TF_BARS = { 1: 60, 5: 72, 15: 64, 60: 48, 240: 42 };
+S.tf = 1;
+const STEP = () => S.tf * 60000;
+const maxBars = () => Math.min(BAR_CAP, Math.floor(KEEP_MIN / S.tf));
+const histStart = () => S.histStart ?? Date.now() - 48 * 3600000;   // oldest data loaded
+const curMinute = () => Math.floor(Date.now() / STEP()) * STEP();   // start of the current bar
+const viewEnd = () => S.end ?? curMinute();
+let drawQueued = false;
+function drawNow() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; const ms = windowMinutes(); renderStats(ms); renderChart(ms); lastChart = Date.now(); });
+}
+// count = bars on screen; end = start time of the rightmost bar, null = follow live
+function setView(count, end, force) {
+  const c = Math.round(Math.min(maxBars(), Math.max(MIN_BARS, count)));
+  const oldestEnd = Math.floor(histStart() / STEP()) * STEP() + (c - 1) * STEP();   // can't scroll past the first data
+  const e = end == null || end >= curMinute() || oldestEnd >= curMinute() ? null : Math.max(Math.floor(end / STEP()) * STEP(), oldestEnd);
+  if (!force && c === S.count && e === S.end) return;
+  S.count = c; S.end = e;
+  $('liveBtn').hidden = S.end == null;
+  drawNow();
+}
+function setTf(tf) {
+  S.tf = tf;
+  document.querySelectorAll('[data-tf]').forEach((x) => x.setAttribute('aria-pressed', +x.dataset.tf === tf ? 'true' : 'false'));
+  $('chartTitle').textContent = tf === 1 ? 'Per minute' : tf === 60 ? 'Per hour' : tf > 60 ? `Per ${tf / 60} hours` : `Per ${tf} minutes`;
+  hideHover();
+  setView(TF_BARS[tf], null, true);
+}
+document.querySelectorAll('[data-tf]').forEach((b) => b.onclick = () => setTf(+b.dataset.tf));
+$('zoomIn').onclick = () => setView(Math.min(S.count - 1, S.count / 1.5), S.end);
+$('zoomOut').onclick = () => setView(Math.max(S.count + 1, S.count * 1.5), S.end);
+$('liveBtn').onclick = () => setView(S.count, null);
+$('liqMin').onchange = $('spotMin').onchange = $('perpMin').onchange = () => { S.dirty = true; S.forceTables = true; };
+
+// the bars on screen: each adds up its minutes; close = last recorded minute close in the bar
+const SUMS = ['liqL', 'liqS', 'nL', 'nS', 'sb', 'ss', 'pb', 'ps'];
+S.oi = new Map();   // minute -> { btc: Binance + Bybit + OKX open interest, by: per venue }
+function windowMinutes() {
+  const end = viewEnd(), step = STEP();
+  const out = [];
+  let lastClose = null, lastOi = null;
+  for (let t = end - (S.count - 1) * step; t <= end; t += step) {
+    const b = { t, tf: S.tf, liqL: 0, liqS: 0, nL: 0, nS: 0, sb: 0, ss: 0, pb: 0, ps: 0, close: null, empty: true, oi: null };
+    for (let k = t; k < t + step; k += 60000) {
+      const o = S.oi.get(k); if (o) b.oi = o;            // open interest: last value in the bar
+      const m = S.minutes.get(k); if (!m) continue;
+      b.empty = false;
+      for (const f of SUMS) b[f] += m[f];
+      if (m.close != null) b.close = m.close;
+    }
+    if (b.close != null) lastClose = b.close; else b.close = lastClose;
+    if (b.oi) lastOi = b.oi; else { b.oi = lastOi; b.oiCarried = true; }
+    out.push(b);
+  }
+  return out;
+}
+
+function renderStats(ms) {
+  const sum = (f) => ms.reduce((a, m) => a + f(m), 0);
+  const L = sum((m) => m.liqL), Sh = sum((m) => m.liqS), nL = sum((m) => m.nL), nS = sum((m) => m.nS);
+  const sb = sum((m) => m.sb), ss = sum((m) => m.ss), pb = sum((m) => m.pb), ps = sum((m) => m.ps);
+  $('sLiqL').textContent = fmtUsd(L); $('sLiqLn').textContent = `${nL} liquidations`;
+  $('sLiqS').textContent = fmtUsd(Sh); $('sLiqSn').textContent = `${nS} liquidations`;
+  const sp = $('sSpot'); sp.textContent = fmtSigned(sb - ss); sp.className = 'v ' + cls(sb - ss);
+  $('sSpotv').textContent = `buy ${fmtUsd(sb)} · sell ${fmtUsd(ss)}`;
+  const pp = $('sPerp'); pp.textContent = fmtSigned(pb - ps); pp.className = 'v ' + cls(pb - ps);
+  $('sPerpv').textContent = `buy ${fmtUsd(pb)} · sell ${fmtUsd(ps)}`;
+  const closes = ms.filter((m) => m.close != null);
+  if (closes.length > 1) {
+    const a = closes[0].close, b = S.price || closes[closes.length - 1].close, ch0 = (b - a) / a * 100, ch = Math.abs(ch0) < 0.005 ? 0 : ch0;
+    const c = $('sChg'); c.textContent = `${ch > 0 ? '+' : ''}${ch.toFixed(2)}%`; c.className = 'v ' + cls(ch);
+    $('sRange').textContent = `${fmtPx(Math.min(...closes.map((m) => m.close)))} – ${fmtPx(Math.max(...closes.map((m) => m.close)))}`;
+  }
+  $('price').textContent = S.price ? fmtPx(S.price) : '—';
+  if (S.cb && S.bySpot) {
+    const d = S.cb - S.bySpot, bps = d / S.bySpot * 1e4;
+    const el = $('premium'); el.textContent = `Coinbase premium ${d >= 0 ? '+' : '−'}$${Math.abs(d).toFixed(0)} (${bps >= 0 ? '+' : ''}${bps.toFixed(1)} bps)`;
+    el.className = 'mono ' + (Math.abs(bps) < 1 ? 'dim' : cls(d));
+  }
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent && parent.append(e); return e; }
+function niceTicks(lo, hi, n) {
+  const span = hi - lo || 1, step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 2.5, 5, 10].map((s) => s * mag).find((s) => s >= step0);
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(v); return out;
+}
+
+function renderChart(ms) {
+  const box = $('chart'); const W = Math.max(320, box.clientWidth - 8);
+  const left = 64, right = 10, plotW = W - left - right;
+  const panels = [
+    { key: 'price', title: `Price (perp, ${S.tf >= 60 ? S.tf / 60 + '-hour' : S.tf + '-min'} close)`, h: 120 },
+    { key: 'oi', title: 'Open interest · Binance + Bybit + OKX perps (BTC)', h: 80 },
+    { key: 'liq', title: 'Liquidations · shorts up, longs down', h: 110 },
+    { key: 'spot', title: 'Spot taker net (buys − sells)', h: 90 },
+    { key: 'perp', title: 'Perp taker net (buys − sells)', h: 90 },
+  ];
+  const gap = 30, axisH = 20;
+  const H = panels.reduce((a, p) => a + p.h + gap, 0) + axisH;
+  box.replaceChildren();
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': 'Per-minute BTC price, liquidations, spot and perp taker net flow' }, box);
+  const n = ms.length, bw = plotW / n;
+  const x = (i) => left + i * bw;
+  let y0 = 0;
+  for (const p of panels) {
+    const top = y0 + gap, bot = top + p.h;
+    el('text', { x: left, y: top - 10, class: 'lbl' }, svg).textContent = p.title;
+    const g = el('g', { class: 'grid' }, svg);
+    if (p.key === 'oi') {
+      const v = ms.filter((m) => m.oi).map((m) => m.oi.btc);
+      if (v.length > 1) {
+        let lo = Math.min(...v), hi = Math.max(...v); const pad = (hi - lo) * 0.1 || 50; lo -= pad; hi += pad;
+        const y = (val) => bot - (val - lo) / (hi - lo) * p.h;
+        for (const t of niceTicks(lo, hi, 3)) { el('line', { x1: left, x2: W - right, y1: y(t), y2: y(t) }, g); el('text', { x: left - 6, y: y(t) + 4, 'text-anchor': 'end' }, svg).textContent = (t / 1000).toFixed(t % 1000 ? 1 : 0) + 'k'; }
+        let d = ''; ms.forEach((m, i) => { if (!m.oi) return; d += (d ? 'L' : 'M') + (x(i) + bw / 2).toFixed(1) + ',' + y(m.oi.btc).toFixed(1); });
+        el('path', { d, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.6 }, svg);
+        const ch = v[v.length - 1] - v[0];
+        el('text', { x: W - right, y: top - 10, 'text-anchor': 'end' }, svg).textContent = `${ch >= 0 ? '+' : '−'}${Math.abs(ch).toLocaleString('en-US', { maximumFractionDigits: 0 })} BTC (${(ch / v[0] * 100).toFixed(2)}%) in view`;
+      } else el('text', { x: left + 8, y: top + 35 }, svg).textContent = 'no open-interest data for this stretch (it starts Dec 12)';
+    } else if (p.key === 'price') {
+      const v = ms.filter((m) => m.close != null).map((m) => m.close);
+      if (v.length) {
+        let lo = Math.min(...v), hi = Math.max(...v); const pad = (hi - lo) * 0.08 || hi * 0.001; lo -= pad; hi += pad;
+        const y = (val) => bot - (val - lo) / (hi - lo) * p.h;
+        for (const t of niceTicks(lo, hi, 4)) { el('line', { x1: left, x2: W - right, y1: y(t), y2: y(t) }, g); el('text', { x: left - 6, y: y(t) + 4, 'text-anchor': 'end' }, svg).textContent = fmtPx(t); }
+        let d = ''; ms.forEach((m, i) => { if (m.close == null) return; d += (d ? 'L' : 'M') + (x(i) + bw / 2).toFixed(1) + ',' + y(m.close).toFixed(1); });
+        el('path', { d, fill: 'none', stroke: 'var(--fg)', 'stroke-width': 1.6 }, svg);
+      } else el('text', { x: left + 8, y: top + 40 }, svg).textContent = 'waiting for trades…';
+    } else {
+      const up = p.key === 'liq' ? ms.map((m) => m.liqS) : ms.map((m) => p.key === 'spot' ? m.sb - m.ss : m.pb - m.ps);
+      const dn = p.key === 'liq' ? ms.map((m) => -m.liqL) : null;
+      const vals = dn ? up.concat(dn) : up;
+      let hi = Math.max(0, ...vals), lo = Math.min(0, ...vals);
+      if (hi === lo) { hi = 1; lo = -1; }
+      const m = Math.max(hi, -lo); if (p.key !== 'liq') { hi = Math.max(hi, m * 0.25); lo = Math.min(lo, -m * 0.25); }
+      const y = (val) => bot - (val - lo) / (hi - lo) * p.h;
+      for (const t of niceTicks(lo, hi, 3)) { el('line', { x1: left, x2: W - right, y1: y(t), y2: y(t) }, g); el('text', { x: left - 6, y: y(t) + 4, 'text-anchor': 'end' }, svg).textContent = fmtUsd(t); }
+      const bar = (i, v) => { if (!v) return; const ya = y(Math.max(v, 0)), yb = y(Math.min(v, 0));
+        el('rect', { x: x(i) + (bw > 4 ? 0.5 : 0), width: Math.max(0.6, bw - (bw > 4 ? 1 : 0)), y: ya, height: Math.max(0.8, yb - ya), fill: v > 0 ? 'var(--buy)' : 'var(--sell)' }, svg); };
+      up.forEach((v, i) => bar(i, v));
+      if (dn) dn.forEach((v, i) => bar(i, v));
+      el('line', { x1: left, x2: W - right, y1: y(0), y2: y(0), class: 'zero' }, svg);
+    }
+    y0 = bot;
+  }
+  // time axis
+  const lblW = S.count * S.tf > 240 ? 120 : 70;   // 'Dec 14, 10:00' labels need more room than '10:00'
+  const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(plotW / lblW))));
+  const nice = [1, 5, 10, 15, 30, 60, 120, 240, 360, 720, 1440, 2880, 10080].find((s) => s >= every * S.tf) || every * S.tf;
+  ms.forEach((m, i) => { if (Math.floor(m.t / 60000) % nice === 0) el('text', { x: x(i) + bw / 2, y: y0 + 15, 'text-anchor': 'middle' }, svg).textContent = S.count * S.tf > 240 ? fmtDayHM(m.t) : fmtHM(m.t); });
+
+  const cross = el('line', { y1: gap, y2: y0, class: 'cross', visibility: 'hidden' }, svg);
+  box.append(TIP);
+  S.layout = { svg, W, H, left, plotW, bw, n, ms, axisTop: y0, cross, x };
+  if (S.hoverPt) showHover();
+  const src = ms.filter((m) => !m.empty).length;
+  $('chartMeta').textContent = (S.loadMsg ? S.loadMsg + ' · ' : '') +
+    `${fmtDayHM(ms[0].t)} – ${fmtHM(ms[n - 1].t)} · ${n} bars, ${src} with data`;
+}
+
+// ---------- hover, scroll and zoom ----------
+const TIP = document.createElement('div'); TIP.className = 'tip'; TIP.hidden = true;
+function geom(ev) {
+  const L = S.layout; if (!L) return null;
+  const r = L.svg.getBoundingClientRect();
+  return { L, px: (ev.clientX - r.left) * L.W / r.width, py: (ev.clientY - r.top) * L.H / r.height, scale: L.W / r.width };
+}
+function showHover() {
+  const g = geom(S.hoverPt); if (!g) return;
+  const { L } = g, i = Math.min(L.n - 1, Math.max(0, Math.floor((g.px - L.left) / L.bw))), m = L.ms[i];
+  L.cross.setAttribute('x1', L.x(i) + L.bw / 2); L.cross.setAttribute('x2', L.x(i) + L.bw / 2); L.cross.setAttribute('visibility', 'visible');
+  const rows = [[`${fmtDayHM(m.t)}${m.tf > 1 ? ' – ' + fmtHM(m.t + m.tf * 60000) : ''}${m.empty ? ' · no data' : ''}`, 'h'], [`Close ${m.close == null ? 'not recorded' : fmtPx(m.close)}`],
+    ...(m.oi ? [[`Open interest ${m.oi.btc.toLocaleString('en-US', { maximumFractionDigits: 0 })} BTC${i > 0 && L.ms[i - 1].oi ? ` (${fmtOiChg(m.oi.btc - L.ms[i - 1].oi.btc)} vs previous bar)` : ''}`]] : []),
+    [`Longs liq ${fmtUsd(m.liqL)} (${m.nL}) · shorts liq ${fmtUsd(m.liqS)} (${m.nS})`],
+    ...(m.pb + m.ps === 0 && m.close == null ? [['Spot and perp flow not recorded for this minute', 'h']] : [
+    [`Spot net ${fmtSigned(m.sb - m.ss)}  (buy ${fmtUsd(m.sb)} / sell ${fmtUsd(m.ss)})`],
+    [`Perp net ${fmtSigned(m.pb - m.ps)}  (buy ${fmtUsd(m.pb)} / sell ${fmtUsd(m.ps)})`]])];
+  TIP.replaceChildren(...rows.map(([t, c]) => Object.assign(document.createElement('div'), { textContent: t, className: c || '' })));
+  TIP.hidden = false;
+  const box = $('chart'), bx = box.getBoundingClientRect(), lx = S.hoverPt.clientX - bx.left, ly = S.hoverPt.clientY - bx.top;
+  TIP.style.left = Math.max(0, Math.min(lx + 14, bx.width - TIP.offsetWidth - 4)) + 'px';
+  TIP.style.top = Math.max(0, Math.min(ly + 14, bx.height - TIP.offsetHeight - 4)) + 'px';
+}
+function fmtOiChg(v) { return (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' BTC'; }
+function hideHover() { S.hoverPt = null; TIP.hidden = true; if (S.layout) S.layout.cross.setAttribute('visibility', 'hidden'); }
+
+(() => {
+  const box = $('chart');
+  const drag = { mode: null, pointers: new Map() };
+  box.addEventListener('pointerdown', (ev) => {
+    if (ev.button > 0) return;
+    const g = geom(ev); if (!g || g.px < g.L.left) return;
+    box.setPointerCapture(ev.pointerId);
+    drag.pointers.set(ev.pointerId, ev.clientX);
+    drag.count0 = S.count; drag.end0 = viewEnd(); drag.scale = g.scale; drag.plotW = g.L.plotW;
+    if (drag.pointers.size === 2) { const xs = [...drag.pointers.values()]; drag.mode = 'pinch'; drag.d0 = Math.abs(xs[0] - xs[1]) || 1; }
+    else { drag.mode = g.py > g.L.axisTop ? 'zoom' : 'pan'; drag.x0 = ev.clientX; }
+    hideHover();
+  });
+  box.addEventListener('pointermove', (ev) => {
+    if (drag.mode) {
+      drag.pointers.set(ev.pointerId, ev.clientX);
+      if (drag.mode === 'pinch') {
+        const xs = [...drag.pointers.values()]; if (xs.length < 2) return;
+        setView(drag.count0 * drag.d0 / (Math.abs(xs[0] - xs[1]) || 1), drag.end0);
+      } else {
+        const dx = (ev.clientX - drag.x0) * drag.scale;
+        if (drag.mode === 'pan') setView(drag.count0, drag.end0 - Math.round(dx / (drag.plotW / drag.count0)) * STEP());
+        else setView(drag.count0 * Math.exp(-dx / 150), drag.end0);   // time axis: drag right = wider bars
+      }
+      return;
+    }
+    const g = geom(ev);
+    const inPlot = g && g.px >= g.L.left;
+    if (!inPlot || g.py > g.L.axisTop) { hideHover(); return; }
+    S.hoverPt = { clientX: ev.clientX, clientY: ev.clientY };
+    showHover();
+  });
+  const endDrag = (ev) => {
+    drag.pointers.delete(ev.pointerId);
+    if (drag.mode === 'pinch' && drag.pointers.size === 1) {   // one finger left: continue as a pan from here
+      const [x] = drag.pointers.values(); drag.mode = 'pan'; drag.x0 = x; drag.count0 = S.count; drag.end0 = viewEnd();
+    } else if (!drag.pointers.size) drag.mode = null;
+  };
+  box.addEventListener('pointerup', endDrag);
+  box.addEventListener('pointercancel', endDrag);
+  box.addEventListener('pointerleave', () => { if (!drag.mode) hideHover(); });
+  box.addEventListener('wheel', (ev) => {
+    if (!ev.ctrlKey) return;                      // plain mouse wheel / two-finger scroll: let the page scroll
+    const g = geom(ev); if (!g || g.px < g.L.left) return;
+    ev.preventDefault();                          // trackpad pinch: zoom around the bar under the pointer
+    const L = g.L, step = STEP();
+    const f = Math.min(1, Math.max(0, (g.px - L.left) / L.plotW));
+    const end = viewEnd(), tc = end - (1 - f) * (S.count - 1) * step;
+    let nc = Math.round(S.count * Math.exp(ev.deltaY * 0.01));
+    if (nc === S.count) nc += Math.sign(ev.deltaY);
+    nc = Math.min(maxBars(), Math.max(MIN_BARS, nc));
+    setView(nc, tc + (1 - f) * (nc - 1) * step);
+  }, { passive: false });
+  box.addEventListener('dblclick', () => setView(TF_BARS[S.tf], null));
+})();
+
+function cell(tr, text, c) { const td = tr.insertCell(); td.textContent = text; if (c) td.className = c; return td; }
+function chip(td, buy, label) { td.textContent = ''; const s = document.createElement('span'); s.className = 'chip ' + (buy ? 'buy' : 'sell'); s.textContent = label; td.append(s); }
+function renderTables() {
+  const lm = +$('liqMin').value, sm = +$('spotMin').value;
+  const lb = $('liqBody'); lb.replaceChildren();
+  const ls = S.liqs.filter((o) => o.usd >= lm).slice(-MAX_ROWS).reverse();
+  for (const o of ls) {
+    const tr = lb.insertRow(); if (o.isNew) { tr.className = 'new'; } if (o.usd >= 1e6) tr.classList.add('big');
+    cell(tr, fmtTime(o.t), 'l'); cell(tr, o.ex, 'l'); chip(cell(tr, '', 'l'), !o.long, o.long ? 'Long' : 'Short');
+    cell(tr, o.qty.toFixed(4)); cell(tr, fmtPx(o.px)); cell(tr, '$' + Math.round(o.usd).toLocaleString());
+  }
+  $('liqEmpty').hidden = ls.length > 0; $('liqEmpty').textContent = S.liqs.length ? `${S.liqs.length} smaller than the minimum; none at this size yet.` : 'Waiting for liquidations…';
+  const sb = $('spotBody'); sb.replaceChildren();
+  const ss = S.spot.filter((o) => o.usd >= sm).slice(-MAX_ROWS).reverse();
+  for (const o of ss) {
+    const tr = sb.insertRow(); if (o.isNew) tr.className = 'new'; if (o.usd >= 1e6) tr.classList.add('big');
+    cell(tr, fmtTime(o.t), 'l'); cell(tr, o.ex, 'l'); chip(cell(tr, '', 'l'), o.buy, o.buy ? 'Buy' : 'Sell');
+    cell(tr, o.qty.toFixed(4)); cell(tr, fmtPx(o.px)); cell(tr, '$' + Math.round(o.usd).toLocaleString());
+  }
+  $('spotEmpty').hidden = ss.length > 0; $('spotEmpty').textContent = S.spot.length ? 'None at this size yet.' : 'Waiting for spot trades…';
+  const pm = +$('perpMin').value, pb = $('perpBody'); pb.replaceChildren();
+  const ps = S.perp.filter((o) => o.usd >= pm).slice(-MAX_ROWS).reverse();
+  for (const o of ps) {
+    const tr = pb.insertRow(); if (o.isNew) tr.className = 'new'; if (o.usd >= 5e6) tr.classList.add('big');
+    cell(tr, fmtTime(o.t), 'l'); cell(tr, o.ex, 'l'); chip(cell(tr, '', 'l'), o.buy, o.buy ? 'Buy' : 'Sell');
+    cell(tr, o.qty.toFixed(3)); cell(tr, fmtPx(o.px)); cell(tr, '$' + Math.round(o.usd).toLocaleString());
+  }
+  $('perpEmpty').hidden = ps.length > 0; $('perpEmpty').textContent = S.perp.length ? 'None at this size yet.' : 'Waiting for perp trades…';
+  for (const o of S.liqs) o.isNew = false;
+  for (const o of S.spot) o.isNew = false;
+  for (const o of S.perp) o.isNew = false;
+}
+
+var lastChart = 0, lastW = 0;
+setInterval(() => {
+  const now = Date.now(), w = $('chart').clientWidth;
+  if (!S.dirty && now - lastChart < 5000 && w === lastW) return;
+  const ms = windowMinutes();
+  renderStats(ms);
+  if (now - lastChart >= 1000 || w !== lastW) { renderChart(ms); lastChart = now; lastW = w; }
+  if (S.newLiq || S.newSpot || S.newPerp || S.forceTables) { renderTables(); S.newLiq = S.newSpot = S.newPerp = 0; S.forceTables = false; }
+  S.dirty = false;
+}, 500);
+setInterval(prune, 60000);
+{ const tf0 = +new URLSearchParams(location.search).get('tf'); if (TF_BARS[tf0] && tf0 !== 1) setTf(tf0); }   // e.g. /?tf=15
+
+// ---------- Hyperliquid liquidation levels (from hl_liq_levels.py via the database) ----------
+// Each report sums the liquidation value of tracked Hyperliquid positions per $250 price bucket.
+const LV = { data: null, range: 6, tip: null };
+async function lvSync() {
+  try {
+    const r = await fetch('/api/levels?ago=' + $('lvAgo').value, { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    LV.data = await r.json();
+    renderLevels();
+  } catch (e) { console.warn('levels', e); $('lvMeta').textContent = 'Could not load levels from the server'; }
+}
+function lvBucketMap(snap) {
+  const m = new Map(); if (!snap) return m;
+  for (const [lo, hi, side, usd, n] of snap.buckets) m.set(`${lo}|${side}`, { lo, hi, side, usd, n });
+  return m;
+}
+function renderLevels() {
+  const d = LV.data, box = $('lvChart');
+  if (!d || !d.latest) { $('lvMeta').textContent = 'No level reports in the database yet (the scanner writes one every 5 minutes)'; box.replaceChildren(); return; }
+  const L = d.latest, mid = L.mid, rng = LV.range / 100, lo = mid * (1 - rng), hi = mid * (1 + rng);
+  const now = lvBucketMap(L), was = lvBucketMap(d.before);
+  const rows = [...now.values()].filter((b) => b.hi > lo && b.lo < hi);
+  const prev = [...was.values()].filter((b) => b.hi > lo && b.lo < hi);
+  const age = Math.round((Date.now() - L.ts) / 60000);
+  $('lvMeta').textContent = `Report ${fmtHM(L.ts)} (${age} min ago) · price ${fmtPx(mid)} · ${rows.length} buckets in view` +
+    (d.before ? ` · compared with ${fmtHM(d.before.ts)}` : ' · no earlier report to compare yet');
+  // chart: price on the vertical axis, bar length = liquidation value
+  const W = box.clientWidth || 800, H = 420, m = { l: 66, r: 70, t: 10, b: 24 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const y = (px) => m.t + (hi - px) / (hi - lo) * ph;
+  const maxUsd = Math.max(1, ...rows.map((b) => b.usd), ...prev.map((b) => b.usd));
+  const x = (usd) => usd / maxUsd * pw;
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': 'Hyperliquid liquidation value by price' });
+  const g = el('g', { class: 'grid' }, svg);
+  for (const t of niceTicks(lo, hi, 8)) {
+    el('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t) }, g);
+    el('text', { x: m.l - 6, y: y(t) + 4, 'text-anchor': 'end' }, svg).textContent = fmtPx(t);
+  }
+  for (const t of niceTicks(0, maxUsd, 4)) {
+    el('text', { x: m.l + x(t), y: H - 6, 'text-anchor': 'middle' }, svg).textContent = t ? fmtUsd(t) : '$0';
+  }
+  const bh = (b) => Math.max(1.5, y(b.lo) - y(b.hi) - 1);
+  for (const b of rows) {
+    el('rect', { x: m.l, y: y(b.hi) + 0.5, width: Math.max(1, x(b.usd)), height: bh(b), rx: 1,
+      fill: b.side === 'LONG' ? 'var(--sell)' : 'var(--buy)', 'fill-opacity': 0.85 }, svg);
+  }
+  for (const b of prev) {   // outline of the same bucket at the comparison time
+    el('rect', { x: m.l, y: y(b.hi) + 0.5, width: Math.max(1, x(b.usd)), height: bh(b), fill: 'none',
+      stroke: 'var(--muted)', 'stroke-width': 1, 'stroke-opacity': 0.8 }, svg);
+  }
+  el('line', { x1: m.l, x2: W - m.r, y1: y(mid), y2: y(mid), stroke: 'var(--fg)', 'stroke-dasharray': '5 4' }, svg);
+  el('text', { x: W - m.r + 4, y: y(mid) + 4, fill: 'var(--fg)' }, svg).textContent = fmtPx(mid);
+  const hov = el('rect', { x: m.l, width: pw, height: 0, fill: 'var(--accent)', 'fill-opacity': 0.12, visibility: 'hidden' }, svg);
+  box.replaceChildren(svg);
+  // hover: show the bucket under the cursor
+  if (!LV.tip) { LV.tip = Object.assign(document.createElement('div'), { className: 'tip', hidden: true }); }
+  box.append(LV.tip);
+  svg.onmousemove = (ev) => {
+    const r = svg.getBoundingClientRect(), py = (ev.clientY - r.top) * H / r.height;
+    if (py < m.t || py > H - m.b) { LV.tip.hidden = true; hov.setAttribute('visibility', 'hidden'); return; }
+    const px = hi - (py - m.t) / ph * (hi - lo), blo = Math.floor(px / 250) * 250;
+    const a = now.get(`${blo}|LONG`), s = now.get(`${blo}|SHORT`), pa = was.get(`${blo}|LONG`), ps = was.get(`${blo}|SHORT`);
+    hov.setAttribute('y', y(blo + 250)); hov.setAttribute('height', y(blo) - y(blo + 250)); hov.setAttribute('visibility', 'visible');
+    const line = (lbl, cur, old) => `${lbl}: ${cur ? fmtUsd(cur.usd) + ` (${cur.n} wallet${cur.n > 1 ? 's' : ''})` : '—'}` + (d.before ? `  was ${old ? fmtUsd(old.usd) : '—'}` : '');
+    LV.tip.replaceChildren();
+    const h = document.createElement('div'); h.className = 'h';
+    h.textContent = `${fmtPx(blo)} – ${fmtPx(blo + 250)}  (${(((blo + 125) - mid) / mid * 100).toFixed(1)}% from price)`;
+    LV.tip.append(h);
+    for (const t of [line('Longs liquidated', a, pa), line('Shorts liquidated', s, ps)]) { const e = document.createElement('div'); e.textContent = t; LV.tip.append(e); }
+    LV.tip.hidden = false;
+    const bx = box.getBoundingClientRect();
+    LV.tip.style.left = Math.min(ev.clientX - bx.left + 14, bx.width - LV.tip.offsetWidth - 4) + 'px';
+    LV.tip.style.top = (ev.clientY - bx.top + 14) + 'px';
+  };
+  svg.onmouseleave = () => { LV.tip.hidden = true; hov.setAttribute('visibility', 'hidden'); };
+  // side numbers + 48 h history of value within 5%
+  const S5 = d.summary, last = S5[S5.length - 1];
+  if (last) {
+    const back = S5.find((r) => r[0] >= last[0] - (+$('lvAgo').value) * 3600000) || S5[0];
+    $('lvLong').textContent = fmtUsd(last[2]); $('lvShort').textContent = fmtUsd(last[3]);
+    const vs = (i) => back[0] === last[0] ? 'no earlier report yet' : `${fmtSigned(last[i] - back[i])} since ${fmtHM(back[0])}`;
+    $('lvLongS').textContent = vs(2); $('lvShortS').textContent = vs(3);
+  }
+  const hb = $('lvHist'), hw = hb.clientWidth || 300, hh = 150, hm = { l: 50, r: 6, t: 6, b: 18 };
+  const hs = el('svg', { viewBox: `0 0 ${hw} ${hh}`, height: hh, role: 'img', 'aria-label': 'Liquidation value within 5% over 48 hours' });
+  if (S5.length > 1) {
+    const t0 = S5[0][0], t1 = last[0], vmax = Math.max(1, ...S5.map((r) => Math.max(r[2], r[3])));
+    const hx = (t) => hm.l + (t - t0) / Math.max(1, t1 - t0) * (hw - hm.l - hm.r), hy = (v) => hm.t + (1 - v / vmax) * (hh - hm.t - hm.b);
+    const hg = el('g', { class: 'grid' }, hs);
+    for (const t of niceTicks(0, vmax, 3)) { el('line', { x1: hm.l, x2: hw - hm.r, y1: hy(t), y2: hy(t) }, hg); el('text', { x: hm.l - 4, y: hy(t) + 4, 'text-anchor': 'end' }, hs).textContent = t ? fmtUsd(t) : '$0'; }
+    el('text', { x: hm.l, y: hh - 3 }, hs).textContent = fmtDayHM(t0);
+    el('text', { x: hw - hm.r, y: hh - 3, 'text-anchor': 'end' }, hs).textContent = fmtHM(t1);
+    for (const [i, col] of [[2, 'var(--sell)'], [3, 'var(--buy)']]) {
+      el('path', { d: S5.map((r, k) => `${k ? 'L' : 'M'}${hx(r[0]).toFixed(1)},${hy(r[i]).toFixed(1)}`).join(''), fill: 'none', stroke: col, 'stroke-width': 2 }, hs);
+    }
+  } else {
+    el('text', { x: 0, y: 20 }, hs).textContent = 'Builds up as reports arrive (every 5 min)';
+  }
+  hb.replaceChildren(hs);
+}
+document.querySelectorAll('[data-lvr]').forEach((b) => b.onclick = () => {
+  LV.range = +b.dataset.lvr;
+  document.querySelectorAll('[data-lvr]').forEach((o) => o.setAttribute('aria-pressed', o === b ? 'true' : 'false'));
+  renderLevels();
+});
+$('lvAgo').onchange = lvSync;
+if (location.protocol.startsWith('http')) { lvSync(); setInterval(lvSync, 60000); }
+let lvW = 0; setInterval(() => { const w = $('lvChart').clientWidth; if (w && w !== lvW) { lvW = w; if (LV.data) renderLevels(); } }, 1000);
+</script>
+</body>
+</html>

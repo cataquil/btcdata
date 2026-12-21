@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTC liquidation map, Hyperliquid</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<style>
+/* Local copy of the claude.ai "BTC Liquidation Map" page, fed live by btc_server.py from data\btc.db.
+   Dark theme to match btc_flow.html. The --cds-* / --color-* names are the ones the original page uses. */
+:root {
+  color-scheme: dark;
+  --color-bg: #0d1117; --color-panel: #141a22; --color-border-line: #263040;
+  --color-fg: #dbe3ec; --color-fg-muted: #8494a7; --color-bad: #f0616d; --accent: #6cb6ff;
+  --cds-text-secondary: #8494a7; --cds-chart-axis: #3a4656; --cds-chart-grid: #1f2833;
+  --cds-surface-popover: #1a222c; --cds-border: #263040; --cds-shadow-popover: 0 8px 24px rgba(0,0,0,.45);
+  --cds-radius: 8px; --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 12px; --cds-gap-lg: 24px;
+  --cds-pad-xs: 4px; --cds-pad-sm: 6px; --cds-pad-md: 10px; --cds-pad-lg: 14px;
+  --cds-font-size-caption: 12px; --cds-font-size-body: 14px; --cds-font-size-heading: 16px; --cds-font-size-title: 26px;
+  --cds-font-weight-medium: 600;
+  --font-anthropic-serif: Georgia, "Times New Roman", serif;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+html, body { margin: 0; }
+body { background: var(--color-bg); color: var(--color-fg); font: 14px/1.45 var(--sans); }
+.wrap { max-width: 1100px; margin: 0 auto; padding: 16px 16px 40px; }
+.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; margin-bottom: 18px; font-size: 12px; color: var(--color-fg-muted); }
+.topbar a { color: var(--accent); text-decoration: none; }
+.topbar a:hover { text-decoration: underline; }
+.live { display: inline-flex; align-items: center; gap: 6px; }
+.live .dot { width: 7px; height: 7px; border-radius: 50%; background: #e3b341; }
+.live[data-s="ok"] .dot { background: #3fb68b; box-shadow: 0 0 0 3px rgba(63,182,139,.2); }
+.live[data-s="err"] .dot { background: #f0616d; }
+.lm-range-btns { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--color-fg-muted); flex-wrap: wrap; }
+.lm-range-btns button { font: inherit; color: var(--color-fg); background: #1a222c; border: 1px solid var(--color-border-line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.lm-range-btns button:hover { border-color: var(--accent); }
+.lm-range-btns button[aria-pressed="true"] { background: rgba(108,182,255,.18); border-color: var(--accent); }
+.dash-skeleton { display: inline-block; min-width: 4em; min-height: 1em; border-radius: 4px; background: rgba(132,148,167,.18); vertical-align: middle; }
+
+/* ---- the original page's styles ---- */
+  .lm { display: grid; gap: var(--cds-gap-lg); }
+  .lm-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+  .lm-lede { color: var(--color-fg); font-size: var(--cds-font-size-body); margin: 0; max-width: 68ch; line-height: 1.5; }
+  .lm-lede b { font-variant-numeric: tabular-nums; }
+  .lm-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--cds-gap-md); }
+  .lm-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: grid; gap: var(--cds-gap-xs); }
+  .lm-card-label { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+  .lm-card-value { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; }
+  .lm-card-sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+  .lm-h { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0; }
+  .lm-note { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 0; max-width: 68ch; line-height: 1.5; }
+  .lm-chartbox { position: relative; min-height: 520px; }
+  .lm-chartbox svg { display: block; width: 100%; }
+  .lm-chartbox text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+  .lm-chartbox .lm-axis path, .lm-chartbox .lm-axis line { stroke: var(--cds-chart-axis); }
+  .lm-chartbox .lm-grid line { stroke: var(--cds-chart-grid); }
+  .lm-chartbox .lm-grid path { display: none; }
+  .lm-chartbox .lm-mid line { stroke: var(--color-fg); stroke-dasharray: 4 3; stroke-width: 1.5; }
+  .lm-chartbox .lm-mid text { fill: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+  .lm-legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .lm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .lm-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .lm-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; white-space: nowrap; z-index: 2; }
+  .lm-tip-muted { color: var(--cds-text-secondary); }
+  .lm-tablewrap { overflow-x: auto; }
+  .lm-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: var(--cds-font-size-body); }
+  .lm-table th { text-align: left; color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); font-size: var(--cds-font-size-caption); padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); }
+  .lm-table td { padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); }
+  .lm-table .num { text-align: right; }
+  .lm-err { color: var(--color-bad); font-size: var(--cds-font-size-body); }
+  .lm-line { position: relative; min-height: 300px; }
+  .lm-line svg { display: block; width: 100%; }
+  .lm-line text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+  .lm-line .lm-axis path, .lm-line .lm-axis line { stroke: var(--cds-chart-axis); }
+  .lm-line .lm-grid line { stroke: var(--cds-chart-grid); }
+  .lm-line .lm-grid path { display: none; }
+  .lm-line .lm-cross { stroke: var(--color-fg-muted); stroke-width: 1; }
+  .lm-line .lm-price { fill: none; stroke: var(--color-fg); stroke-width: 2; }
+  .lm-line .lm-range { fill: var(--color-fg); opacity: 0.12; }
+  .lm-line .lm-dot { stroke: var(--color-panel); stroke-width: 2; }
+  .lm-line .lm-lbl { fill: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+  .lm-gap { height: var(--cds-gap-sm); }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="topbar">
+  <span class="live" id="live" data-s="wait"><span class="dot"></span><span id="liveText">Loading…</span></span>
+  <span><a href="/">BTC Flow</a> · <a href="https://claude.ai/artifact/2aa33d87-c788-4764-9f8c-0b2a941c8a3c" target="_blank" rel="noopener">public snapshot</a></span>
+</div>
+
+<div class="lm">
+  <header id="top" style="display:grid; gap: var(--cds-gap-sm);">
+    <h1 class="lm-title">BTC liquidation map, Hyperliquid</h1>
+    <div class="lm-range-btns" role="group" aria-label="How far from price">Show clusters within
+      <button data-range="5">±5%</button><button data-range="15">±15%</button><button data-range="30">±30%</button><button data-range="50">±50%</button>
+      <span id="binNote"></span></div>
+    <p class="lm-lede" id="takeaway">With BTC at <b data-draw="mid" class="dash-skeleton"></b>, the biggest block of long liquidations sits at <b data-draw="longTop" class="dash-skeleton"></b> around <b data-draw="longTopPx" class="dash-skeleton"></b>, and the biggest block of short liquidations at <b data-draw="shortTop" class="dash-skeleton"></b> around <b data-draw="shortTopPx" class="dash-skeleton"></b>.</p>
+  </header>
+
+  <section class="lm-cards" id="totals">
+    <div class="lm-card" id="card-long">
+      <div class="lm-card-label">Long liquidations below price (within <span data-draw="rangeTxt">15</span>%)</div>
+      <div class="lm-card-value dash-skeleton" data-draw="longTotal"></div>
+      <div class="lm-card-sub">Forced selling if price falls</div>
+    </div>
+    <div class="lm-card" id="card-short">
+      <div class="lm-card-label">Short liquidations above price (within <span data-draw="rangeTxt">15</span>%)</div>
+      <div class="lm-card-value dash-skeleton" data-draw="shortTotal"></div>
+      <div class="lm-card-sub">Forced buying if price rises</div>
+    </div>
+  </section>
+
+  <section id="overnight" style="display:grid; gap: var(--cds-gap-sm);">
+    <h2 class="lm-h">Since the scanner started: price against the two biggest clusters within 15%</h2>
+    <p class="lm-lede">From <b data-draw="onFrom" class="dash-skeleton"></b> to <b data-draw="onTo" class="dash-skeleton"></b> UTC, BTC traded between <b data-draw="onLow" class="dash-skeleton"></b> and <b data-draw="onHigh" class="dash-skeleton"></b>. <span data-draw="onHeld" class="dash-skeleton"></span></p>
+    <div class="lm-legend">
+      <span><i class="lm-swatch" data-draw="swPrice"></i>BTC price, 15-minute closes (shaded: each candle's high to low)</span>
+      <span><i class="lm-swatch" data-draw="swShort2"></i>Largest short-liquidation bucket</span>
+      <span><i class="lm-swatch" data-draw="swLong2"></i>Largest long-liquidation bucket</span>
+    </div>
+    <div class="lm-line" data-draw="priceChart"></div>
+    <div class="lm-gap"></div>
+    <h2 class="lm-h">Open BTC positions on tracked wallets</h2>
+    <div class="lm-legend">
+      <span><i class="lm-swatch" data-draw="swShort3"></i>Shorts</span>
+      <span><i class="lm-swatch" data-draw="swLong3"></i>Longs</span>
+      <span><i class="lm-swatch" data-draw="swPrice3"></i>BTC price (dashed, right axis)</span>
+    </div>
+    <div class="lm-line" data-draw="oiChart"></div>
+    <p class="lm-note">From the scanner's report every 5 minutes. Reports before Dec 12 come from the scanner's old logs, where times were worked out from the report schedule and can be off by a few minutes; from Dec 12 on they come straight from the database. Position value is size times current price, summed over every tracked wallet; it moves with price as well as with traders opening and closing. The dashed line is the BTC price at each report, on the right-hand scale.</p>
+  </section>
+
+  <section id="ladder" style="display:grid; gap: var(--cds-gap-sm);">
+    <h2 class="lm-h">Liquidation dollars by price, in <span data-draw="binTxt">$250</span> buckets</h2>
+    <div class="lm-legend">
+      <span><i class="lm-swatch" data-draw="swShort"></i>Short liquidations (above price)</span>
+      <span><i class="lm-swatch" data-draw="swLong"></i>Long liquidations (below price)</span>
+      <span>Dashed line: price when the snapshot was taken</span>
+    </div>
+    <div class="lm-chartbox" data-draw="ladder"></div>
+    <p class="lm-note">Each bar adds up the positions whose liquidation price falls in that <span data-draw="binTxt">$250</span> range: size in BTC times liquidation price. Only wallets the scanner has found are counted, mostly accounts over $100k, so this is a floor, not the whole market. Cross-margin liquidation prices move when an account's other positions change.</p>
+  </section>
+
+  <section id="biggest" style="display:grid; gap: var(--cds-gap-sm);">
+    <h2 class="lm-h">Largest clusters</h2>
+    <div class="lm-tablewrap">
+      <table class="lm-table">
+        <thead><tr>
+          <th>Price range</th><th>Side</th><th class="num">Liquidation $</th><th class="num">Wallets</th><th class="num">From price</th>
+        </tr></thead>
+        <tbody data-draw="table"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+</div>
+
+<script>
+// ---------- stand-in for the claude.ai dashboard runtime: dash.data / dash.calc / dash.draw ----------
+window.dash = (() => {
+  const src = {
+    levels: { status: 'loading', data: [] },
+    history: { status: 'loading', data: [] },
+    candles: { status: 'loading', data: [] },
+  };
+  const calcs = {}, draws = {};
+  function runCalcs() {
+    for (const [id, c] of Object.entries(calcs)) {
+      const ins = c.spec.inputs.map((k) => src[k] || calcs[k]?.val || { status: 'missing', data: [] });
+      if (ins.every((s) => s.status === 'ok')) {
+        try { c.val = { status: 'ok', data: c.spec.fn(...ins.map((s) => s.data)) }; }
+        catch (e) { console.error('calc', id, e); c.val = { status: 'error', data: null, message: String(e) }; }
+      } else c.val = { status: ins.some((s) => s.status === 'error') ? 'error' : 'loading', data: null };
+    }
+  }
+  function render() {
+    runCalcs();
+    for (const el of document.querySelectorAll('[data-draw]')) {
+      const fn = draws[el.dataset.draw];
+      if (fn) { try { fn(el); } catch (e) { console.error('draw', el.dataset.draw, e); } }
+    }
+  }
+  return {
+    colors: ['#f0616d', '#3fb68b'],          // [0] long liquidations (forced selling), [1] short liquidations (forced buying)
+    data: (id) => src[id] || calcs[id]?.val || { status: 'missing', data: [] },
+    calc: (id, spec) => { calcs[id] = { spec, val: { status: 'loading', data: null } }; },
+    draw: (name, fn) => { draws[name] = fn; },
+    _set: (id, v) => { src[id] = v; },
+    _get: (id) => src[id],
+    render,
+  };
+})();
+</script>
+
+<script>
+// ---------- the original page's script (unchanged apart from the colours above) ----------
+  dash.calc('summary', {
+    title: 'Price and totals',
+    inputs: ['levels'],
+    fn: (levels) => {
+      const rows = levels.map((r) => ({ low: +r.bucket_low, high: +r.bucket_high, side: r.side, usd: +r.liq_usd, dist: +r.dist_pct }));
+      if (!rows.length) return [];
+      const r0 = rows[0];
+      const mid = ((r0.low + r0.high) / 2) / (1 + r0.dist / 100);
+      const longs = rows.filter((r) => r.side === 'LONG');
+      const shorts = rows.filter((r) => r.side === 'SHORT');
+      const top = (a) => a.reduce((m, r) => (r.usd > m.usd ? r : m), { usd: 0, low: null, high: null, dist: null });
+      const lt = top(longs), st = top(shorts);
+      return [{
+        mid: Math.round(mid * 10) / 10,
+        long_total: longs.reduce((s, r) => s + r.usd, 0),
+        short_total: shorts.reduce((s, r) => s + r.usd, 0),
+        long_top_usd: lt.usd, long_top_low: lt.low, long_top_high: lt.high, long_top_dist: lt.dist,
+        short_top_usd: st.usd, short_top_low: st.low, short_top_high: st.high, short_top_dist: st.dist,
+      }];
+    },
+  });
+
+  window.lmFmt = {
+    usd: (v) => '$' + d3.format('.3~s')(v).replace('G', 'B'),
+    px: (v) => '$' + d3.format(',.0f')(v),
+    pct: (v) => d3.format('+.1f')(v) + '%',
+  };
+  window.lmColor = { SHORT: dash.colors[1], LONG: dash.colors[0] };
+
+  function lmSummary() {
+    const s = dash.data('summary');
+    return s.status === 'ok' && Array.isArray(s.data) && s.data.length ? s.data[0] : null;
+  }
+  function lmText(el, key, fmt) {
+    const r = lmSummary();
+    if (!r) { if (dash.data('summary').status !== 'loading') { el.classList.remove('dash-skeleton'); el.textContent = '—'; } return; }
+    el.classList.remove('dash-skeleton');
+    el.textContent = fmt(r);
+  }
+  dash.draw('mid', (el) => lmText(el, 'mid', (r) => lmFmt.px(r.mid)));
+  dash.draw('longTop', (el) => lmText(el, 'long', (r) => lmFmt.usd(r.long_top_usd)));
+  dash.draw('longTopPx', (el) => lmText(el, 'long', (r) => `${lmFmt.px(r.long_top_low)}–${lmFmt.px(r.long_top_high)} (${lmFmt.pct(r.long_top_dist)})`));
+  dash.draw('shortTop', (el) => lmText(el, 'short', (r) => lmFmt.usd(r.short_top_usd)));
+  dash.draw('shortTopPx', (el) => lmText(el, 'short', (r) => `${lmFmt.px(r.short_top_low)}–${lmFmt.px(r.short_top_high)} (${lmFmt.pct(r.short_top_dist)})`));
+  dash.draw('longTotal', (el) => lmText(el, 'lt', (r) => lmFmt.usd(r.long_total)));
+  dash.draw('shortTotal', (el) => lmText(el, 'st', (r) => lmFmt.usd(r.short_total)));
+  dash.draw('swShort', (el) => { el.style.background = lmColor.SHORT; });
+  dash.draw('swLong', (el) => { el.style.background = lmColor.LONG; });
+
+  dash.draw('ladder', (el) => {
+    const src = dash.data('levels');
+    const sum = lmSummary();
+    if (src.status !== 'ok' || !sum) {
+      el.replaceChildren();
+      if (src.status === 'error') { const p = document.createElement('p'); p.className = 'lm-err'; p.textContent = 'The level data failed to load.'; el.append(p); }
+      else el.textContent = '—';
+      return;
+    }
+    const rows = src.data.map((r) => ({ low: +r.bucket_low, high: +r.bucket_high, side: r.side, usd: +r.liq_usd, n: +r.wallets, dist: +r.dist_pct }));
+    const step = rows.length ? rows[0].high - rows[0].low : 250;
+    const lo = Math.min(d3.min(rows, (r) => r.low), Math.floor(sum.mid / step) * step);
+    const hi = Math.max(d3.max(rows, (r) => r.low), Math.floor(sum.mid / step) * step);
+    const buckets = d3.range(hi, lo - step / 2, -step); // top = highest price
+    const byLow = new Map(rows.map((r) => [r.low, r]));
+
+    const W = el.clientWidth || 600;
+    const barH = buckets.length > 80 ? 6 : 9;
+    const m = { top: 8, right: 64, bottom: 28, left: 0 };
+    el.replaceChildren();
+    const svg = d3.select(el).append('svg').attr('role', 'img')
+      .attr('aria-label', `Horizontal bars of BTC liquidation dollars by price bucket from ${lmFmt.px(lo)} to ${lmFmt.px(hi + step)}, shorts above and longs below a price of ${lmFmt.px(sum.mid)}.`);
+    const probe = svg.append('text').text('$00,000');
+    m.left = Math.ceil(probe.node().getComputedTextLength() || 48) + 12;
+    probe.remove();
+    const H = buckets.length * barH;
+    svg.attr('viewBox', `0 0 ${W} ${H + m.top + m.bottom}`).attr('height', H + m.top + m.bottom);
+
+    const y = d3.scaleBand().domain(buckets).range([m.top, m.top + H]).paddingInner(0.2);
+    const x = d3.scaleLinear().domain([0, d3.max(rows, (r) => r.usd) || 1]).nice().range([m.left, W - m.right]);
+
+    const xTicks = Math.max(2, Math.floor((W - m.left - m.right) / 90));
+    svg.append('g').attr('class', 'lm-grid').attr('transform', `translate(0,${m.top + H})`)
+      .call(d3.axisBottom(x).ticks(xTicks).tickSize(-H).tickFormat(''));
+    svg.append('g').attr('class', 'lm-axis').attr('transform', `translate(0,${m.top + H})`)
+      .call(d3.axisBottom(x).ticks(xTicks).tickFormat((v) => lmFmt.usd(v)));
+    const labelEvery = Math.max(1, Math.ceil(16 / barH));
+    svg.append('g').attr('class', 'lm-axis').attr('transform', `translate(${m.left},0)`)
+      .call(d3.axisLeft(y).tickValues(buckets.filter((b) => b % (step * labelEvery * 4 >= 1000 ? step * labelEvery * 4 : 1000) === 0))
+        .tickFormat((v) => lmFmt.px(v)).tickSizeOuter(0));
+
+    svg.append('g').selectAll('rect').data(buckets.filter((b) => byLow.has(b)).map((b) => byLow.get(b))).join('rect')
+      .attr('x', x(0)).attr('y', (d) => y(d.low)).attr('height', y.bandwidth())
+      .attr('width', (d) => Math.max(2, x(d.usd) - x(0))).attr('rx', Math.min(2, y.bandwidth() / 2))
+      .style('fill', (d) => lmColor[d.side]);
+
+    const big = rows.slice().sort((a, b) => b.usd - a.usd).slice(0, 6);
+    svg.append('g').selectAll('text').data(big).join('text')
+      .attr('x', (d) => x(d.usd) + 4).attr('y', (d) => y(d.low) + y.bandwidth() / 2).attr('dy', '0.35em')
+      .text((d) => lmFmt.usd(d.usd));
+
+    const yPrice = (p) => { const top = y(Math.floor(p / step) * step); return top + y.step() * (1 - (p % step) / step) - (y.step() - y.bandwidth()) / 2; };
+    const mid = svg.append('g').attr('class', 'lm-mid');
+    const my = yPrice(sum.mid);
+    mid.append('line').attr('x1', m.left).attr('x2', W - m.right + 4).attr('y1', my).attr('y2', my);
+    mid.append('text').attr('x', W - m.right + 6).attr('y', my).attr('dy', '0.35em').text(lmFmt.px(sum.mid));
+
+    const tip = document.createElement('div'); tip.className = 'lm-tip'; tip.hidden = true; el.append(tip);
+    const hit = svg.append('g').selectAll('rect').data(buckets.filter((b) => byLow.has(b)).map((b) => byLow.get(b))).join('rect')
+      .attr('x', m.left).attr('width', W - m.left - m.right).attr('y', (d) => y(d.low) - (y.step() - y.bandwidth()) / 2)
+      .attr('height', y.step()).style('fill', 'transparent');
+    hit.on('pointermove', (ev, d) => {
+      tip.replaceChildren();
+      const a = document.createElement('div'); a.textContent = `${lmFmt.px(d.low)}–${lmFmt.px(d.high)} · ${d.side === 'LONG' ? 'Long' : 'Short'} liquidations`;
+      const b = document.createElement('div'); b.textContent = `${d3.format('$,.0f')(d.usd)} from ${d.n} wallet${d.n === 1 ? '' : 's'}`;
+      const c = document.createElement('div'); c.className = 'lm-tip-muted'; c.textContent = `${lmFmt.pct(d.dist)} from price`;
+      tip.append(a, b, c); tip.hidden = false;
+      const [px, py] = d3.pointer(ev, el);
+      const tw = tip.offsetWidth;
+      tip.style.left = Math.max(0, Math.min(px + 12, el.clientWidth - tw)) + 'px';
+      tip.style.top = (py + 14) + 'px';
+    }).on('pointerleave', () => { tip.hidden = true; });
+  });
+
+  // ---------- since the scanner started ----------
+  const lmTime = (s) => new Date(s);
+  const lmHM = d3.utcFormat('%b %-d %H:%M');
+
+  dash.calc('overnight', {
+    title: 'Range since the scanner started',
+    inputs: ['candles', 'history'],
+    fn: (candles, history) => {
+      if (!history.length || !candles.length) return [];
+      const h = history.map((r) => ({ t: lmTime(r.time_utc), mid: +r.mid, lt: +r.long_top_low, lu: +r.long_top_usd, st: +r.short_top_low, su: +r.short_top_usd }));
+      const t0 = h[0].t, t1 = h[h.length - 1].t;
+      const c = candles.map((r) => ({ t: lmTime(r.time_utc), hi: +r.high, lo: +r.low }))
+        .filter((r) => r.t >= new Date(+t0 - 15 * 60e3) && r.t <= t1);
+      if (!c.length) return [];
+      const low = d3.min(c, (r) => r.lo), high = d3.max(c, (r) => r.hi);
+      const last = h[h.length - 1], first = h[0];
+      const step = 250;
+      return [{
+        from: lmHM(t0), to: lmHM(t1), low, high, mid: last.mid,
+        long0_low: first.lt, long0_usd: first.lu, short0_low: first.st, short0_usd: first.su,
+        long_hit: low <= first.lt + step, short_hit: high >= first.st,
+        long_now_pct: (last.mid - (last.lt + step)) / last.mid * 100,
+        short_now_pct: (last.st - last.mid) / last.mid * 100,
+        long_low: last.lt, long_usd: last.lu, short_low: last.st, short_usd: last.su,
+        long_same: h.every((r) => r.lt === last.lt), short_same: h.every((r) => r.st === last.st),
+      }];
+    },
+  });
+
+  function lmOn() {
+    const s = dash.data('overnight');
+    return s.status === 'ok' && Array.isArray(s.data) && s.data.length ? s.data[0] : null;
+  }
+  function lmOnText(el, fmt) {
+    const r = lmOn();
+    if (!r) { if (dash.data('overnight').status !== 'loading') { el.classList.remove('dash-skeleton'); el.textContent = '—'; } return; }
+    el.classList.remove('dash-skeleton');
+    el.textContent = fmt(r);
+  }
+  dash.draw('onFrom', (el) => lmOnText(el, (r) => r.from));
+  dash.draw('onTo', (el) => lmOnText(el, (r) => r.to));
+  dash.draw('onLow', (el) => lmOnText(el, (r) => lmFmt.px(r.low)));
+  dash.draw('onHigh', (el) => lmOnText(el, (r) => lmFmt.px(r.high)));
+  dash.draw('onHeld', (el) => lmOnText(el, (r) => {
+    const pct = d3.format('.1f');
+    const start = (name, lo, usd, hit, edge) => hit
+      ? `Price went through the ${lmFmt.usd(usd)} ${name} cluster that sat at ${lmFmt.px(lo)} when the scanner started (${edge}).`
+      : `Price never reached the ${lmFmt.usd(usd)} ${name} cluster that sat at ${lmFmt.px(lo)} when the scanner started.`;
+    const now = (name, same, lo, usd, gap, dir) => same
+      ? `It is still the largest ${name} bucket, ${pct(gap)}% ${dir} the latest price.`
+      : `The largest ${name} bucket is now ${lmFmt.usd(usd)} at ${lmFmt.px(lo)}, ${pct(gap)}% ${dir} the latest price of ${lmFmt.px(r.mid)}.`;
+    return [
+      start('long', r.long0_low, r.long0_usd, r.long_hit, `low ${lmFmt.px(r.low)}`),
+      now('long', r.long_same, r.long_low, r.long_usd, r.long_now_pct, 'below'),
+      start('short', r.short0_low, r.short0_usd, r.short_hit, `high ${lmFmt.px(r.high)}`),
+      now('short', r.short_same, r.short_low, r.short_usd, r.short_now_pct, 'above'),
+    ].join(' ');
+  }));
+  ['swPrice', 'swPrice3'].forEach((k) => dash.draw(k, (el) => { el.style.background = 'var(--color-fg)'; }));
+  ['swShort2', 'swShort3'].forEach((k) => dash.draw(k, (el) => { el.style.background = lmColor.SHORT; }));
+  ['swLong2', 'swLong3'].forEach((k) => dash.draw(k, (el) => { el.style.background = lmColor.LONG; }));
+
+  function lmEmpty(el, src) {
+    el.replaceChildren();
+    if (src.status === 'error') { const p = document.createElement('p'); p.className = 'lm-err'; p.textContent = 'This data failed to load.'; el.append(p); }
+    else el.textContent = '—';
+  }
+  function lmFrame(el, H, label) {
+    const W = el.clientWidth || 600;
+    el.replaceChildren();
+    const svg = d3.select(el).append('svg').attr('role', 'img').attr('aria-label', label)
+      .attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    const probe = svg.append('text').text('$000.0M');
+    const left = Math.ceil(probe.node().getComputedTextLength() || 48) + 12;
+    probe.remove();
+    return { svg, W, left };
+  }
+  function lmTip(el) { const tip = document.createElement('div'); tip.className = 'lm-tip'; tip.hidden = true; el.append(tip); return tip; }
+  function lmPlaceTip(el, tip, ev, lines) {
+    tip.replaceChildren(...lines.map(([t, muted]) => { const d = document.createElement('div'); if (muted) d.className = 'lm-tip-muted'; d.textContent = t; return d; }));
+    tip.hidden = false;
+    const [px, py] = d3.pointer(ev, el);
+    tip.style.left = Math.max(0, Math.min(px + 12, el.clientWidth - tip.offsetWidth)) + 'px';
+    tip.style.top = (py + 14) + 'px';
+  }
+
+  dash.draw('priceChart', (el) => {
+    const cs = dash.data('candles'), hs = dash.data('history');
+    if (cs.status !== 'ok' || hs.status !== 'ok' || !hs.data.length) { lmEmpty(el, cs.status === 'error' ? cs : hs); return; }
+    const hist = hs.data.map((r) => ({ t: lmTime(r.time_utc), lt: +r.long_top_low, lu: +r.long_top_usd, st: +r.short_top_low, su: +r.short_top_usd }));
+    const t0 = hist[0].t, t1 = hist[hist.length - 1].t;
+    const c = cs.data.map((r) => ({ t: new Date(+lmTime(r.time_utc) + 7.5 * 60e3), o: +r.open, hi: +r.high, lo: +r.low, cl: +r.close }))
+      .filter((r) => r.t >= t0 && r.t <= t1);
+    const step = 250;
+    const H = 320, m = { top: 10, right: 12, bottom: 28 };
+    const { svg, W, left } = lmFrame(el, H, `Line chart of BTC price from ${lmHM(t0)} to ${lmHM(t1)} UTC, with the largest long-liquidation bucket below and the largest short-liquidation bucket above.`);
+    m.left = left;
+    const x = d3.scaleUtc().domain([t0, t1]).range([m.left, W - m.right]);
+    const yLo = Math.min(d3.min(hist, (r) => r.lt), d3.min(c, (r) => r.lo) || Infinity) - step;
+    const yHi = Math.max(d3.max(hist, (r) => r.st) + step, d3.max(c, (r) => r.hi) || -Infinity) + step;
+    const y = d3.scaleLinear().domain([yLo, yHi]).nice().range([H - m.bottom, m.top]);
+    const xt = Math.max(2, Math.floor((W - m.left - m.right) / 80));
+    svg.append('g').attr('class', 'lm-grid').attr('transform', `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(6).tickSize(-(W - m.left - m.right)).tickFormat(''));
+    svg.append('g').attr('class', 'lm-axis').attr('transform', `translate(0,${H - m.bottom})`).call(d3.axisBottom(x).ticks(xt).tickFormat(lmHM));
+    svg.append('g').attr('class', 'lm-axis').attr('transform', `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(6).tickFormat(lmFmt.px).tickSizeOuter(0));
+
+    const band = (key, side) => {
+      svg.append('path').datum(hist)
+        .attr('d', d3.area().curve(d3.curveStepAfter).x((d) => x(d.t)).y0((d) => y(d[key])).y1((d) => y(d[key] + step)))
+        .style('fill', lmColor[side]);
+      const l = hist[hist.length - 1];
+      const usdKey = side === 'LONG' ? 'lu' : 'su';
+      svg.append('text').attr('class', 'lm-lbl').attr('x', m.left + 6)
+        .attr('y', side === 'LONG' ? y(l[key]) + 14 : y(l[key] + step) - 6)
+        .text(`${lmFmt.usd(l[usdKey])} of ${side === 'LONG' ? 'longs' : 'shorts'} at ${lmFmt.px(l[key])}–${lmFmt.px(l[key] + step)}`);
+    };
+    band('lt', 'LONG');
+    band('st', 'SHORT');
+
+    if (c.length) {
+      svg.append('path').datum(c).attr('class', 'lm-range')
+        .attr('d', d3.area().curve(d3.curveMonotoneX).x((d) => x(d.t)).y0((d) => y(d.lo)).y1((d) => y(d.hi)));
+      svg.append('path').datum(c).attr('class', 'lm-price')
+        .attr('d', d3.line().curve(d3.curveMonotoneX).x((d) => x(d.t)).y((d) => y(d.cl)));
+    }
+
+    const cross = svg.append('line').attr('class', 'lm-cross').attr('y1', m.top).attr('y2', H - m.bottom).style('display', 'none');
+    const dot = svg.append('circle').attr('class', 'lm-dot').attr('r', 4).style('fill', 'var(--color-fg)').style('display', 'none');
+    const tip = lmTip(el);
+    const bis = d3.bisector((d) => d.t).center;
+    svg.append('rect').attr('x', m.left).attr('y', m.top).attr('width', W - m.left - m.right).attr('height', H - m.top - m.bottom).style('fill', 'transparent')
+      .on('pointermove', (ev) => {
+        if (!c.length) return;
+        const d = c[bis(c, x.invert(d3.pointer(ev)[0]))];
+        const hRow = hist[Math.max(0, d3.bisector((r) => r.t).right(hist, d.t) - 1)];
+        cross.attr('x1', x(d.t)).attr('x2', x(d.t)).style('display', null);
+        dot.attr('cx', x(d.t)).attr('cy', y(d.cl)).style('display', null);
+        lmPlaceTip(el, tip, ev, [
+          [`${lmHM(new Date(+d.t - 7.5 * 60e3))}–${lmHM(new Date(+d.t + 7.5 * 60e3))} UTC`, true],
+          [`Close ${lmFmt.px(d.cl)} · high ${lmFmt.px(d.hi)} · low ${lmFmt.px(d.lo)}`],
+          [`${d3.format('.1f')((d.lo - hRow.lt - step) / d.lo * 100)}% above the long cluster, ${d3.format('.1f')((hRow.st - d.hi) / d.hi * 100)}% below the short cluster`, true],
+        ]);
+      })
+      .on('pointerleave', () => { tip.hidden = true; cross.style('display', 'none'); dot.style('display', 'none'); });
+  });
+
+  dash.draw('oiChart', (el) => {
+    const hs = dash.data('history');
+    if (hs.status !== 'ok' || !hs.data.length) { lmEmpty(el, hs); return; }
+    const h = hs.data.map((r) => ({ t: lmTime(r.time_utc), L: +r.open_long_usd, S: +r.open_short_usd, n: +r.positions, mid: +r.mid }));
+    const H = 260, m = { top: 10, bottom: 28 };
+    const { svg, W, left } = lmFrame(el, H, `Line chart of open long and short BTC position value on tracked Hyperliquid wallets from ${lmHM(h[0].t)} to ${lmHM(h[h.length - 1].t)} UTC.`);
+    m.left = left;
+    m.right = left;
+    const x = d3.scaleUtc().domain(d3.extent(h, (d) => d.t)).range([m.left, W - m.right]);
+    const hp = h.filter((d) => d.mid > 0);
+    const pLo = d3.min(hp, (d) => d.mid), pHi = d3.max(hp, (d) => d.mid);
+    const pPad = (pHi - pLo) * 0.15 || pHi * 0.01;
+    const y2 = d3.scaleLinear().domain([pLo - pPad, pHi + pPad]).nice().range([H - m.bottom, m.top]);
+    const lo = d3.min(h, (d) => Math.min(d.L, d.S)), hi = d3.max(h, (d) => Math.max(d.L, d.S));
+    const pad = (hi - lo) * 0.15 || hi * 0.05;
+    const y = d3.scaleLinear().domain([lo - pad, hi + pad]).nice().range([H - m.bottom, m.top]);
+    const xt = Math.max(2, Math.floor((W - m.left - m.right) / 80));
+    svg.append('g').attr('class', 'lm-grid').attr('transform', `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.left - m.right)).tickFormat(''));
+    svg.append('g').attr('class', 'lm-axis').attr('transform', `translate(0,${H - m.bottom})`).call(d3.axisBottom(x).ticks(xt).tickFormat(lmHM));
+    svg.append('g').attr('class', 'lm-axis').attr('transform', `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(lmFmt.usd).tickSizeOuter(0));
+    svg.append('g').attr('class', 'lm-axis').attr('transform', `translate(${W - m.right},0)`).call(d3.axisRight(y2).ticks(5).tickFormat(lmFmt.px).tickSizeOuter(0));
+    if (hp.length) {
+      svg.append('path').datum(hp).attr('d', d3.line().x((d) => x(d.t)).y((d) => y2(d.mid)))
+        .style('fill', 'none').style('stroke', 'var(--color-fg)').style('stroke-width', 1.5).style('stroke-dasharray', '4 3');
+    }
+    const series = [['S', 'SHORT', 'open_short_usd', 'Shorts'], ['L', 'LONG', 'open_long_usd', 'Longs']];
+    for (const [k, side, , name] of series) {
+      svg.append('path').datum(h).attr('d', d3.line().x((d) => x(d.t)).y((d) => y(d[k])))
+        .style('fill', 'none').style('stroke', lmColor[side]).style('stroke-width', 2);
+      const l = h[h.length - 1];
+      svg.append('text').attr('class', 'lm-lbl').attr('x', W - m.right - 4).attr('y', y(l[k]) - 8).attr('text-anchor', 'end').text(name);
+    }
+    const cross = svg.append('line').attr('class', 'lm-cross').attr('y1', m.top).attr('y2', H - m.bottom).style('display', 'none');
+    const dots = series.map(([k, side]) => svg.append('circle').attr('class', 'lm-dot').attr('r', 4).style('fill', lmColor[side]).style('display', 'none'));
+    const pdot = svg.append('circle').attr('class', 'lm-dot').attr('r', 4).style('fill', 'var(--color-fg)').style('display', 'none');
+    const tip = lmTip(el);
+    const bis = d3.bisector((d) => d.t).center;
+    svg.append('rect').attr('x', m.left).attr('y', m.top).attr('width', W - m.left - m.right).attr('height', H - m.top - m.bottom).style('fill', 'transparent')
+      .on('pointermove', (ev) => {
+        const d = h[bis(h, x.invert(d3.pointer(ev)[0]))];
+        cross.attr('x1', x(d.t)).attr('x2', x(d.t)).style('display', null);
+        series.forEach(([k], i) => dots[i].attr('cx', x(d.t)).attr('cy', y(d[k])).style('display', null));
+        if (d.mid > 0) pdot.attr('cx', x(d.t)).attr('cy', y2(d.mid)).style('display', null); else pdot.style('display', 'none');
+        lmPlaceTip(el, tip, ev, [
+          [`About ${lmHM(d.t)} UTC · BTC ${lmFmt.px(d.mid)}`, true],
+          [`Shorts ${lmFmt.usd(d.S)} · Longs ${lmFmt.usd(d.L)}`],
+          [`${d3.format(',')(d.n)} positions tracked`, true],
+        ]);
+      })
+      .on('pointerleave', () => { tip.hidden = true; cross.style('display', 'none'); dots.forEach((dt) => dt.style('display', 'none')); pdot.style('display', 'none'); });
+  });
+
+  dash.draw('table', (tb) => {
+    const src = dash.data('levels');
+    tb.replaceChildren();
+    if (src.status !== 'ok') {
+      if (src.status === 'error') { const tr = tb.insertRow(); const td = tr.insertCell(); td.colSpan = 5; td.className = 'lm-err'; td.textContent = 'The level data failed to load.'; }
+      return;
+    }
+    const rows = src.data.slice().sort((a, b) => +b.liq_usd - +a.liq_usd).slice(0, 10);
+    for (const r of rows) {
+      const tr = tb.insertRow();
+      const cells = [
+        `${lmFmt.px(+r.bucket_low)}–${lmFmt.px(+r.bucket_high)}`,
+        r.side === 'LONG' ? 'Long' : 'Short',
+        d3.format('$,.0f')(+r.liq_usd),
+        r.wallets,
+        lmFmt.pct(+r.dist_pct),
+      ];
+      cells.forEach((t, i) => { const td = tr.insertCell(); td.textContent = t; if (i >= 2) td.className = 'num'; });
+    }
+  });
+</script>
+
+<script>
+// ---------- range buttons: filter the latest snapshot and widen the buckets for wider views ----------
+window.lmView = { range: +(new URLSearchParams(location.search).get('range') || localStorage.getItem('lm.range') || 15), raw: null, mid: null };
+if (![5, 15, 30, 50].includes(lmView.range)) lmView.range = 15;
+const LM_BIN = { 5: 250, 15: 250, 30: 500, 50: 1000 };
+function lmApplyRange() {
+  if (!lmView.raw) return;
+  const rng = lmView.range, bin = LM_BIN[rng] || 250, mid = lmView.mid;
+  const acc = new Map();
+  for (const r of lmView.raw) {
+    const center = (+r.bucket_low + +r.bucket_high) / 2;
+    if (Math.abs(center / mid - 1) * 100 > rng) continue;
+    const low = Math.floor(+r.bucket_low / bin) * bin, key = low + '|' + r.side;
+    const e = acc.get(key) || { bucket_low: low, bucket_high: low + bin, side: r.side, liq_usd: 0, wallets: 0 };
+    e.liq_usd += +r.liq_usd; e.wallets += +r.wallets; acc.set(key, e);
+  }
+  const rows = [...acc.values()].sort((a, b) => b.bucket_low - a.bucket_low)
+    .map((e) => ({ ...e, dist_pct: +(((e.bucket_low + e.bucket_high) / 2 / mid - 1) * 100).toFixed(2) }));
+  dash._set('levels', { status: 'ok', data: rows });
+  document.getElementById('binNote').textContent = bin > 250 ? `(grouped into $${bin.toLocaleString()} buckets)` : '';
+}
+dash.draw('rangeTxt', (el) => { el.textContent = lmView.range; });
+dash.draw('binTxt', (el) => { el.textContent = '$' + (LM_BIN[lmView.range] || 250).toLocaleString(); });
+document.querySelectorAll('[data-range]').forEach((b) => {
+  b.setAttribute('aria-pressed', +b.dataset.range === lmView.range ? 'true' : 'false');
+  b.onclick = () => {
+    lmView.range = +b.dataset.range; localStorage.setItem('lm.range', lmView.range);
+    document.querySelectorAll('[data-range]').forEach((o) => o.setAttribute('aria-pressed', o === b ? 'true' : 'false'));
+    lmApplyRange(); dash.render();
+  };
+});
+
+// ---------- live loading from btc_server.py ----------
+(() => {
+  const live = document.getElementById('live'), liveText = document.getElementById('liveText');
+  const REFRESH_MS = 60_000;   // the scanner reports every 5 minutes; checking each minute keeps the page within a minute of it
+  let lastTs = null, lastHistStart = null;
+  async function getJson(url) { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(url + ' → HTTP ' + r.status); return r.json(); }
+  async function load() {
+    try {
+      const lv = await getJson('/api/map/levels');
+      if (lv.ts !== lastTs || dash.data('history').status !== 'ok') {
+        const hist = await getJson('/api/map/history');
+        lastHistStart = hist.length ? hist[0].time_utc : null;
+        lmView.raw = lv.rows; lmView.mid = lv.mid; lmApplyRange();
+        dash._set('history', { status: 'ok', data: hist });
+        try {
+          const c = await getJson('/api/map/candles' + (lastHistStart ? '?start=' + encodeURIComponent(lastHistStart) : ''));
+          dash._set('candles', { status: 'ok', data: c });
+        } catch (e) { console.warn('candles', e); if (dash.data('candles').status !== 'ok') dash._set('candles', { status: 'error', data: [] }); }
+        lastTs = lv.ts;
+        dash.render();
+      }
+      const age = Math.round((Date.now() - lv.ts) / 60000);
+      live.dataset.s = age <= 12 ? 'ok' : 'wait';
+      liveText.textContent = `Live from the database · latest scan ${new Date(lv.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (${age} min ago)` + (age > 12 ? ' · scanner may be stalled' : '');
+    } catch (e) {
+      console.error(e);
+      live.dataset.s = 'err'; liveText.textContent = 'Can’t reach btc_server.py — is it running?';
+      for (const k of ['levels', 'history', 'candles']) if (dash.data(k).status !== 'ok') dash._set(k, { status: 'error', data: [] });
+      dash.render();
+    }
+  }
+  let rt = null;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => dash.render(), 200); });
+  dash.render();
+  load();
+  setInterval(load, REFRESH_MS);
+})();
+</script>
+</body>
+</html>

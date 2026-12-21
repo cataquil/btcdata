@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Collected data (rebuilt by the loggers; can be hundreds of MB)
+data/
+logs/
+
+# Order-book research: raw exchange downloads (GBs) and generated samples/CSVs
+quotes/raw/
+quotes/samples/
+quotes/*.csv
+
+# Local backups (may contain private config)
+archive/
+
+# Secrets / local settings
+*.env
+.env*
+!.env.example
+
+# Editors / OS
+.vscode/*
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.idea/
+Thumbs.db
+.DS_Store
