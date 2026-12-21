@@ -1,0 +1,33 @@
+{
+  "_note": "Trade messages in each exchange's shape (values made up). Used by test_spot_monitor.py.",
+  "coinbase": [
+    {"type": "subscriptions", "channels": [{"name": "matches", "product_ids": ["BTC-USD"]}]},
+    {"type": "last_match", "trade_id": 1, "taker_order_id": "old", "side": "buy", "size": "9", "price": "49000",
+     "product_id": "BTC-USD", "time": "2026-12-16T00:00:00.000000Z"},
+    {"type": "match", "trade_id": 2, "maker_order_id": "m1", "taker_order_id": "t1", "side": "sell", "size": "0.5",
+     "price": "50000", "product_id": "BTC-USD", "sequence": 10, "time": "2026-12-16T00:00:00.250000Z"},
+    {"type": "match", "trade_id": 3, "maker_order_id": "m2", "taker_order_id": "t2", "side": "buy", "size": "0.1",
+     "price": "49990", "product_id": "BTC-USD", "sequence": 11, "time": "2026-12-16T00:00:01Z"}
+  ],
+  "okx": [
+    "pong",
+    {"event": "subscribe", "arg": {"channel": "trades", "instId": "BTC-USDT-SWAP"}, "connId": "x"},
+    {"arg": {"channel": "trades", "instId": "BTC-USDT-SWAP"}, "data": [
+      {"instId": "BTC-USDT-SWAP", "tradeId": "1", "px": "50000", "sz": "200", "side": "buy", "ts": "1797379200000", "count": "3"},
+      {"instId": "BTC-USDT-SWAP", "tradeId": "2", "px": "49999.9", "sz": "15", "side": "sell", "ts": "1797379200100", "count": "1"}]}
+  ],
+  "gate": [
+    {"time": 1797379200, "channel": "futures.trades", "event": "subscribe", "result": {"status": "success"}},
+    {"time": 1797379200, "channel": "futures.trades", "event": "update", "result": [
+      {"size": -30000, "id": 1, "create_time": 1797379200, "create_time_ms": 1797379200500, "price": "50000", "contract": "BTC_USDT"},
+      {"size": 1500, "id": 2, "create_time": 1797379200, "create_time_ms": 1797379200600, "price": "50001", "contract": "BTC_USDT"}]}
+  ],
+  "bitget": [
+    "pong",
+    {"event": "subscribe", "arg": {"instType": "USDT-FUTURES", "channel": "trade", "instId": "BTCUSDT"}},
+    {"action": "snapshot", "arg": {"instType": "USDT-FUTURES", "channel": "trade", "instId": "BTCUSDT"}, "data": [
+      {"ts": "1797379100000", "price": "48000", "size": "5", "side": "sell", "tradeId": "0"}]},
+    {"action": "update", "arg": {"instType": "USDT-FUTURES", "channel": "trade", "instId": "BTCUSDT"}, "data": [
+      {"ts": "1797379200000", "price": "50000", "size": "0.3", "side": "sell", "tradeId": "1"}]}
+  ]
+}

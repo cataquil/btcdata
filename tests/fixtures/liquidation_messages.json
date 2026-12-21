@@ -1,0 +1,45 @@
+{
+  "_note": "One websocket message per venue in the shape each exchange sends (values made up). Used by test_liq_stream.py.",
+  "binance": [
+    {"stream": "btcusdt@forceOrder", "data": {"e": "forceOrder", "E": 1797379200100, "o": {
+      "s": "BTCUSDT", "S": "SELL", "o": "LIMIT", "f": "IOC", "q": "0.500", "p": "49900.00", "ap": "50000.00",
+      "X": "FILLED", "l": "0.500", "z": "0.500", "T": 1797379200000}}},
+    {"stream": "btcusdt@forceOrder", "data": {"e": "forceOrder", "E": 1797379201100, "o": {
+      "s": "BTCUSDT", "S": "BUY", "o": "LIMIT", "f": "IOC", "q": "0.200", "p": "50100.00", "ap": "0",
+      "X": "NEW", "l": "0", "z": "0", "T": 1797379201000}}}
+  ],
+  "okx_instruments": {"data": [
+    {"instId": "BTC-USDT-SWAP", "ctVal": "0.01", "ctType": "linear"},
+    {"instId": "BTC-USD-SWAP", "ctVal": "100", "ctType": "inverse"}
+  ]},
+  "okx": [
+    "pong",
+    {"event": "subscribe", "arg": {"channel": "liquidation-orders", "instType": "SWAP"}, "connId": "a1"},
+    {"arg": {"channel": "liquidation-orders", "instType": "SWAP"}, "data": [{
+      "instId": "BTC-USDT-SWAP", "instFamily": "BTC-USDT", "instType": "SWAP", "uly": "BTC-USDT",
+      "details": [
+        {"bkLoss": "0", "bkPx": "50000", "ccy": "", "posSide": "long", "side": "sell", "sz": "150", "ts": "1797379200000"},
+        {"bkLoss": "0", "bkPx": "50000", "ccy": "", "posSide": "long", "side": "sell", "sz": "150", "ts": "1797379200000"},
+        {"bkLoss": "0", "bkPx": "50500", "ccy": "", "posSide": "net", "side": "buy", "sz": "20", "ts": "1797379200500"},
+        {"bkLoss": "0", "bkPx": "49000", "ccy": "", "posSide": "long", "side": "sell", "sz": "99", "ts": "1000"}
+      ]}, {
+      "instId": "ETH-USDT-SWAP", "instType": "SWAP",
+      "details": [{"bkPx": "3000", "posSide": "long", "side": "sell", "sz": "10", "ts": "1797379200000"}]}]}
+  ],
+  "gate_contract": {"name": "BTC_USDT", "quanto_multiplier": "0.0001"},
+  "gate": [
+    {"time": 1797379200, "channel": "futures.public_liquidates", "event": "subscribe", "result": {"status": "success"}},
+    {"time": 1797379200, "channel": "futures.pong", "event": "", "result": null},
+    {"time": 1797379200, "time_ms": 1797379200123, "channel": "futures.public_liquidates", "event": "update", "result": [
+      {"price": "50000", "size": "-5000", "time_ms": 1797379200123, "contract": "BTC_USDT", "time": 1797379200123},
+      {"price": "50100", "size": "2500", "time_ms": 1797379200456, "contract": "BTC_USDT", "time": 1797379200456}]}
+  ],
+  "bitget": [
+    "pong",
+    {"event": "subscribe", "arg": {"instType": "usdt-futures", "topic": "liquidation", "symbol": "BTCUSDT"}},
+    {"action": "update", "arg": {"instType": "usdt-futures", "topic": "liquidation", "symbol": "BTCUSDT"}, "data": [
+      {"symbol": "BTCUSDT", "side": "buy", "price": "50000", "amount": "100000", "ts": "1797379200000"},
+      {"symbol": "BTCUSDT", "side": "sell", "price": "50200", "amount": "25100", "ts": "1797379200900"},
+      {"symbol": "BTCUSDT", "price": "0", "amount": "1", "ts": "1797379201000"}]}
+  ]
+}

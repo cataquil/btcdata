@@ -29,3 +29,8 @@ archive/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Test output
+.pytest_cache/
+.coverage
+htmlcov/

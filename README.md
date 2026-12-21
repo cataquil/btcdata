@@ -117,6 +117,32 @@ Notes:
   "0.5%" depth columns are really the whole visible book.
 - Flow and open-interest measures need the loggers to have been running at the time of the sample.
 
+## Tests
+
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest                 # all tests, about a second
+python -m pytest --cov           # with a coverage report
+python -m pytest tests/test_iceberg.py -v
+```
+
+VS Code: the **Testing** panel (flask icon) finds the tests automatically.
+
+The tests never touch the network. `pytest-socket` blocks every connection except to this machine,
+and the websocket feeds run against a fake socket (`tests/conftest.py`) that replays saved exchange
+messages from `tests/fixtures/`. What is covered:
+
+| File | Checks |
+|---|---|
+| `test_btcdb.py` | schema, open-interest live-vs-history precedence, two-part minutes adding up, the Writer keeping rows when the database can't be opened, CSV import |
+| `test_liq_stream.py` | each venue's liquidation side and size (Binance, OKX contracts, Gate negative size, Bitget USDT amount), OKX replay de-duplication, CSV/database rows |
+| `test_spot_monitor.py` | Coinbase maker→taker side flip, OKX/Gate contract sizes, Bitget snapshot skipping, fill grouping, per-minute totals |
+| `test_oi_logger.py` | every venue's open-interest parsing, missing prices, failing venues, Binance history windows (≤ 500 points), Bybit cursor paging |
+| `test_iceberg.py` | a made-up book where one level reloads (iceberg), one just shrinks, and one price is never shown (flash) |
+| `test_compare_samples.py` | flush / low / retest detection and labelling, the 20-minute and 0.25% rules |
+
+When an exchange changes its message format, add the new message to `tests/fixtures/` and a test for it.
+
 ## `dashboard/`
 
 `build_history.py` and `build_sheet.py` build a spreadsheet from the CSVs and logs, for upload to

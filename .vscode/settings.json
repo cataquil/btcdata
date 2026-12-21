@@ -10,5 +10,10 @@
     "quotes/raw/**": true,
     "quotes/samples/**": true,
     "archive/**": true
-  }
+  },
+  "python.testing.pytestEnabled": true,
+  "python.testing.unittestEnabled": false,
+  "python.testing.pytestArgs": [
+    "tests"
+  ]
 }

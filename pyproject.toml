@@ -1,0 +1,20 @@
+[project]
+name = "btcdata"
+version = "0.1.0"
+description = "BTC liquidation, order-flow and open-interest logger with local dashboards and order-book research tools"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# the scripts are run from the project folder and from quotes/, so tests import them the same way
+pythonpath = [".", "quotes"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# tests may only talk to this machine: no exchange calls (asyncio needs a local socket pair on Windows)
+addopts = "--allow-hosts=127.0.0.1,::1"
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", ".venv/*", "archive/*", "dashboard/*"]
