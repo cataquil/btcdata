@@ -34,3 +34,6 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Study outputs (regenerate with the scripts in research/)
+research/out/

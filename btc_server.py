@@ -88,11 +88,15 @@ def history(q):
                    sum(CASE WHEN market='perp' THEN buy_usd ELSE 0 END), sum(CASE WHEN market='perp' THEN sell_usd ELSE 0 END),
                    coalesce(max(CASE WHEN market='perp' AND exchange='Bybit' THEN close END),
                             max(CASE WHEN market='perp' THEN close END)),
-                   group_concat(exchange || ' ' || market)
+                   group_concat(exchange || ' ' || market),
+                   max(CASE WHEN market='spot' AND exchange='Coinbase' THEN close END),
+                   max(CASE WHEN market='spot' AND exchange='Bybit' THEN close END)
             FROM flow_1m WHERE minute_ms >= ? GROUP BY minute_ms ORDER BY minute_ms""",
                            (max(cut, flow_since or 0),)).fetchall()
+        # [minute, spot buy, spot sell, perp buy, perp sell, close, Binance spot present,
+        #  Coinbase spot close, Bybit spot close (the last two give the Coinbase premium)]
         out["flow"] = [[r[0], round(r[1], 2), round(r[2], 2), round(r[3], 2), round(r[4], 2), r[5],
-                        "Binance spot" in (r[6] or "")] for r in rows]
+                        "Binance spot" in (r[6] or ""), r[7], r[8]] for r in rows]
         # open interest: Binance + Bybit + OKX in BTC, only at times all three have a value
         # (1-minute live rows from oi_logger.py, 5-minute history before it ran)
         rows = con.execute("""

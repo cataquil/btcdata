@@ -10,7 +10,7 @@
 /* Live BTC liquidations + spot/perp taker flow. Same dark desk look as trader_watch.html. */
 :root {
   --bg: #0d1117; --panel: #141a22; --panel-2: #1a222c; --line: #263040; --fg: #dbe3ec; --muted: #8494a7;
-  --accent: #6cb6ff; --buy: #3fb68b; --buy-bg: rgba(63,182,139,.14); --sell: #f0616d; --sell-bg: rgba(240,97,109,.14);
+  --accent: #6cb6ff; --cum: #e3b341; --buy: #3fb68b; --buy-bg: rgba(63,182,139,.14); --sell: #f0616d; --sell-bg: rgba(240,97,109,.14);
   --warn: #e3b341; --grid: rgba(132,148,167,.13); --new: rgba(108,182,255,.16);
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
@@ -58,6 +58,7 @@ a.btn:hover { border-color: var(--muted); }
 .chart text { fill: var(--muted); font: 11px var(--mono); }
 .chart .lbl { fill: var(--fg); font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .06em; }
 .chart .grid line { stroke: var(--grid); }
+.chart .cumlbl { fill: var(--cum); }
 .chart .zero { stroke: var(--muted); stroke-opacity: .5; }
 .chart .cross { stroke: var(--muted); stroke-dasharray: 3 3; }
 .tip { position: absolute; pointer-events: none; background: #0b0f15; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: 12px/1.5 var(--mono); white-space: nowrap; z-index: 2; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
@@ -196,7 +197,7 @@ const cls = (v) => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
 function minute(t) {
   const k = Math.floor(t / 60000) * 60000;
   let m = S.minutes.get(k);
-  if (!m) { m = { t: k, liqL: 0, liqS: 0, nL: 0, nS: 0, sb: 0, ss: 0, pb: 0, ps: 0, close: null, csv: false }; S.minutes.set(k, m); }
+  if (!m) { m = { t: k, liqL: 0, liqS: 0, nL: 0, nS: 0, sb: 0, ss: 0, pb: 0, ps: 0, close: null, cb: null, bys: null, csv: false }; S.minutes.set(k, m); }
   return m;
 }
 // The same liquidation can arrive from several sources (live feed, CSV, database). Identical
@@ -367,13 +368,13 @@ connect('Bitget', 'wss://ws.bitget.com/v2/ws/public', (ws) => send(ws, { op: 'su
 // Coinbase spot (side = maker side, so flip it)
 connect('Coinbase', 'wss://ws-feed.exchange.coinbase.com', (ws) => send(ws, { type: 'subscribe', product_ids: ['BTC-USD'], channels: ['matches'] }), (d) => {
   if (d.type !== 'match') return;
-  const p = +d.price; S.cb = p;
+  const p = +d.price, t = Date.parse(d.time); S.cb = p; minute(t).cb = p;
   spotFill('Coinbase', d.taker_order_id, Date.parse(d.time), d.side === 'sell', +d.size, p);
 });
 // Bybit spot
 connect('Bybit spot', 'wss://stream.bybit.com/v5/public/spot', (ws) => send(ws, { op: 'subscribe', args: ['publicTrade.BTCUSDT'] }), (m) => {
   if (!m.topic) return;
-  for (const d of m.data) { const p = +d.p; S.bySpot = p; spotFill('Bybit', d.T, d.T, d.S === 'Buy', +d.v, p); }
+  for (const d of m.data) { const p = +d.p; S.bySpot = p; minute(d.T).bys = p; spotFill('Bybit', d.T, d.T, d.S === 'Buy', +d.v, p); }
 }, { msg: { op: 'ping' }, every: 20000 });
 // Binance spot (blocked in the US without a VPN)
 connect('Binance spot', 'wss://stream.binance.com:9443/ws/btcusdt@aggTrade', null, (d) => {
@@ -417,8 +418,9 @@ async function dbSync() {
     if (d.liqs.length) S.liqs.sort((a, b) => a.t - b.t);
     for (const [t, btc, by] of d.oi || []) S.oi.set(t, { btc, by });
     let last = DBSYNC.flowSince || 0;
-    for (const [t, sb, ss, pb, ps, close] of d.flow) {
-      Object.assign(minute(t), { sb, ss, pb, ps, close: close ?? minute(t).close, csv: true });
+    for (const [t, sb, ss, pb, ps, close, , cb, bys] of d.flow) {
+      const m = minute(t);
+      Object.assign(m, { sb, ss, pb, ps, close: close ?? m.close, cb: cb ?? m.cb, bys: bys ?? m.bys, csv: true });
       last = Math.max(last, t);
     }
     DBSYNC.liq = d.liq_after; DBSYNC.spot = d.spot_after; DBSYNC.perp = d.perp_after ?? 0;
@@ -489,13 +491,14 @@ function windowMinutes() {
   const out = [];
   let lastClose = null, lastOi = null;
   for (let t = end - (S.count - 1) * step; t <= end; t += step) {
-    const b = { t, tf: S.tf, liqL: 0, liqS: 0, nL: 0, nS: 0, sb: 0, ss: 0, pb: 0, ps: 0, close: null, empty: true, oi: null };
+    const b = { t, tf: S.tf, liqL: 0, liqS: 0, nL: 0, nS: 0, sb: 0, ss: 0, pb: 0, ps: 0, close: null, empty: true, oi: null, prem: null };
     for (let k = t; k < t + step; k += 60000) {
       const o = S.oi.get(k); if (o) b.oi = o;            // open interest: last value in the bar
       const m = S.minutes.get(k); if (!m) continue;
       b.empty = false;
       for (const f of SUMS) b[f] += m[f];
       if (m.close != null) b.close = m.close;
+      if (m.cb && m.bys) b.prem = (m.cb / m.bys - 1) * 1e4;   // Coinbase premium, basis points
     }
     if (b.close != null) lastClose = b.close; else b.close = lastClose;
     if (b.oi) lastOi = b.oi; else { b.oi = lastOi; b.oiCarried = true; }
@@ -538,13 +541,14 @@ function niceTicks(lo, hi, n) {
 
 function renderChart(ms) {
   const box = $('chart'); const W = Math.max(320, box.clientWidth - 8);
-  const left = 64, right = 10, plotW = W - left - right;
+  const left = 64, right = 56, plotW = W - left - right;   // right margin: running-total scale
   const panels = [
     { key: 'price', title: `Price (perp, ${S.tf >= 60 ? S.tf / 60 + '-hour' : S.tf + '-min'} close)`, h: 120 },
     { key: 'oi', title: 'Open interest · Binance + Bybit + OKX perps (BTC)', h: 80 },
     { key: 'liq', title: 'Liquidations · shorts up, longs down', h: 110 },
-    { key: 'spot', title: 'Spot taker net (buys − sells)', h: 90 },
-    { key: 'perp', title: 'Perp taker net (buys − sells)', h: 90 },
+    { key: 'spot', title: 'Spot taker net (buys − sells) · line = running total in view', h: 100 },
+    { key: 'prem', title: 'Coinbase premium · Coinbase BTC-USD vs Bybit BTC-USDT spot (bp)', h: 70 },
+    { key: 'perp', title: 'Perp taker net (buys − sells) · line = running total in view', h: 100 },
   ];
   const gap = 30, axisH = 20;
   const H = panels.reduce((a, p) => a + p.h + gap, 0) + axisH;
@@ -577,6 +581,18 @@ function renderChart(ms) {
         let d = ''; ms.forEach((m, i) => { if (m.close == null) return; d += (d ? 'L' : 'M') + (x(i) + bw / 2).toFixed(1) + ',' + y(m.close).toFixed(1); });
         el('path', { d, fill: 'none', stroke: 'var(--fg)', 'stroke-width': 1.6 }, svg);
       } else el('text', { x: left + 8, y: top + 40 }, svg).textContent = 'waiting for trades…';
+    } else if (p.key === 'prem') {
+      const v = ms.filter((m) => m.prem != null).map((m) => m.prem);
+      if (v.length > 1) {
+        let lo = Math.min(0, ...v), hi = Math.max(0, ...v); const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad;
+        const y = (val) => bot - (val - lo) / (hi - lo) * p.h;
+        for (const t of niceTicks(lo, hi, 3)) { el('line', { x1: left, x2: W - right, y1: y(t), y2: y(t) }, g); el('text', { x: left - 6, y: y(t) + 4, 'text-anchor': 'end' }, svg).textContent = `${t > 0 ? '+' : ''}${+t.toFixed(1)} bp`; }
+        el('line', { x1: left, x2: W - right, y1: y(0), y2: y(0), class: 'zero' }, svg);
+        let d = ''; ms.forEach((m, i) => { if (m.prem == null) { d += ' '; return; } d += (/[\d]$/.test(d) ? 'L' : 'M') + (x(i) + bw / 2).toFixed(1) + ',' + y(m.prem).toFixed(1); });
+        el('path', { d: d.replace(/ +/g, ' '), fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.6 }, svg);
+        const last = v[v.length - 1];
+        el('text', { x: W - right, y: top - 10, 'text-anchor': 'end' }, svg).textContent = `latest ${last >= 0 ? '+' : ''}${last.toFixed(1)} bp · range ${Math.min(...v).toFixed(1)} to ${Math.max(...v).toFixed(1)}`;
+      } else el('text', { x: left + 8, y: top + 35 }, svg).textContent = 'no Coinbase/Bybit spot prices for this stretch (they start Dec 10)';
     } else {
       const up = p.key === 'liq' ? ms.map((m) => m.liqS) : ms.map((m) => p.key === 'spot' ? m.sb - m.ss : m.pb - m.ps);
       const dn = p.key === 'liq' ? ms.map((m) => -m.liqL) : null;
@@ -591,6 +607,20 @@ function renderChart(ms) {
       up.forEach((v, i) => bar(i, v));
       if (dn) dn.forEach((v, i) => bar(i, v));
       el('line', { x1: left, x2: W - right, y1: y(0), y2: y(0), class: 'zero' }, svg);
+      if (p.key !== 'liq') {
+        // running total of the bars from the left edge of the view (CVD), on its own scale
+        let run = 0; const cum = ms.map((m, i) => m.empty ? null : (run += up[i]));
+        const cv = cum.filter((c) => c != null);
+        if (cv.length > 1) {
+          let clo = Math.min(0, ...cv), chi = Math.max(0, ...cv); if (chi === clo) { chi += 1; clo -= 1; }
+          const cy = (val) => bot - (val - clo) / (chi - clo) * p.h;
+          for (const t of niceTicks(clo, chi, 3)) el('text', { x: W - right + 6, y: cy(t) + 4, class: 'cumlbl' }, svg).textContent = fmtUsd(t);
+          let d = ''; cum.forEach((c, i) => { if (c == null) return; d += (d ? 'L' : 'M') + (x(i) + bw / 2).toFixed(1) + ',' + cy(c).toFixed(1); });
+          el('path', { d, fill: 'none', stroke: 'var(--cum)', 'stroke-width': 1.8 }, svg);
+          el('text', { x: W - right, y: top - 10, 'text-anchor': 'end', class: 'cumlbl' }, svg).textContent = `running total ${fmtSigned(cv[cv.length - 1])}`;
+          p.cum = cum;
+        }
+      }
     }
     y0 = bot;
   }
@@ -602,7 +632,7 @@ function renderChart(ms) {
 
   const cross = el('line', { y1: gap, y2: y0, class: 'cross', visibility: 'hidden' }, svg);
   box.append(TIP);
-  S.layout = { svg, W, H, left, plotW, bw, n, ms, axisTop: y0, cross, x };
+  S.layout = { svg, W, H, left, plotW, bw, n, ms, axisTop: y0, cross, x, cum: Object.fromEntries(panels.filter((p) => p.cum).map((p) => [p.key, p.cum])) };
   if (S.hoverPt) showHover();
   const src = ms.filter((m) => !m.empty).length;
   $('chartMeta').textContent = (S.loadMsg ? S.loadMsg + ' · ' : '') +
@@ -624,8 +654,9 @@ function showHover() {
     ...(m.oi ? [[`Open interest ${m.oi.btc.toLocaleString('en-US', { maximumFractionDigits: 0 })} BTC${i > 0 && L.ms[i - 1].oi ? ` (${fmtOiChg(m.oi.btc - L.ms[i - 1].oi.btc)} vs previous bar)` : ''}`]] : []),
     [`Longs liq ${fmtUsd(m.liqL)} (${m.nL}) · shorts liq ${fmtUsd(m.liqS)} (${m.nS})`],
     ...(m.pb + m.ps === 0 && m.close == null ? [['Spot and perp flow not recorded for this minute', 'h']] : [
-    [`Spot net ${fmtSigned(m.sb - m.ss)}  (buy ${fmtUsd(m.sb)} / sell ${fmtUsd(m.ss)})`],
-    [`Perp net ${fmtSigned(m.pb - m.ps)}  (buy ${fmtUsd(m.pb)} / sell ${fmtUsd(m.ps)})`]])];
+    [`Spot net ${fmtSigned(m.sb - m.ss)}  (buy ${fmtUsd(m.sb)} / sell ${fmtUsd(m.ss)})${L.cum.spot?.[i] != null ? ` · running ${fmtSigned(L.cum.spot[i])}` : ''}`],
+    ...(m.prem != null ? [[`Coinbase premium ${m.prem >= 0 ? '+' : ''}${m.prem.toFixed(1)} bp`]] : []),
+    [`Perp net ${fmtSigned(m.pb - m.ps)}  (buy ${fmtUsd(m.pb)} / sell ${fmtUsd(m.ps)})${L.cum.perp?.[i] != null ? ` · running ${fmtSigned(L.cum.perp[i])}` : ''}`]])];
   TIP.replaceChildren(...rows.map(([t, c]) => Object.assign(document.createElement('div'), { textContent: t, className: c || '' })));
   TIP.hidden = false;
   const box = $('chart'), bx = box.getBoundingClientRect(), lx = S.hoverPt.clientX - bx.left, ly = S.hoverPt.clientY - bx.top;
