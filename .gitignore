@@ -36,7 +36,7 @@ Thumbs.db
 htmlcov/
 
 # Study outputs (regenerate with the scripts in research/)
-research/out/
+research/
 
 # Private working notes
 PLAN.md
