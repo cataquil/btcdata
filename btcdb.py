@@ -8,6 +8,7 @@ Tables (times are UTC milliseconds; the *_v views add readable UTC and EST colum
   hl_summary    one row per hl_liq_levels.py report: price, positions, value at risk within 5%
   flow_1m       per-minute taker buy/sell volume per venue, spot and perp, from spot_monitor.py
   oi            BTC perp open interest per venue, every minute from oi_logger.py (plus 5-minute history)
+  poly_book     Polymarket 5-minute BTC Up/Down: best bid/ask every few seconds, from poly_recorder.py
 
 WAL mode lets several loggers write and a browser/query tool read at the same time. Writes never
 raise into the caller: if the database is busy the rows are kept and retried on the next write.
@@ -69,6 +70,15 @@ CREATE TABLE IF NOT EXISTS oi (
   oi_btc REAL NOT NULL, oi_usd REAL, price REAL, source TEXT NOT NULL,
   PRIMARY KEY (ts_ms, exchange));
 
+-- poly_recorder.py: the current Polymarket "Bitcoin Up or Down" 5-minute window's top of book every
+-- few seconds, with Binance's BTC perp mid at the same moment. window_ms = window start. Prices 0..1.
+CREATE TABLE IF NOT EXISTS poly_book (
+  ts_ms INTEGER NOT NULL, window_ms INTEGER NOT NULL,
+  up_bid REAL, up_ask REAL, up_bid_size REAL, up_ask_size REAL,
+  down_bid REAL, down_ask REAL, down_bid_size REAL, down_ask_size REAL,
+  btc_mid REAL);
+CREATE INDEX IF NOT EXISTS poly_book_ts ON poly_book(ts_ms);
+
 CREATE VIEW IF NOT EXISTS liquidations_v AS
   SELECT datetime(ts_ms / 1000, 'unixepoch') AS time_utc, datetime(ts_ms / 1000, 'unixepoch', '-5 hours') AS time_est, *
   FROM liquidations;
@@ -94,10 +104,11 @@ INSERT = {
     "oi": "INSERT OR REPLACE INTO oi VALUES (?,?,?,?,?,?)",          # live rows win over history
     "oi_hist": "INSERT OR IGNORE INTO oi VALUES (?,?,?,?,?,?)",      # history never overwrites live
     "hl_summary": "INSERT OR REPLACE INTO hl_summary VALUES (?,?,?,?,?,?,?,?,?)",
+    "poly_book": "INSERT INTO poly_book VALUES (?,?,?,?,?,?,?,?,?,?,?)",
     # a minute can arrive in two parts (trades delayed past the writer's grace period): add them up
     "flow_1m": ("INSERT INTO flow_1m VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(minute_ms, market, exchange) DO UPDATE SET "
                 "buy_usd = buy_usd + excluded.buy_usd, sell_usd = sell_usd + excluded.sell_usd, "
-                "net_usd = net_usd + excluded.net_usd, trades = trades + excluded.trades, close = excluded.close"),
+                "net_usd = net_usd + excluded.net_usd, trades = trades + excluded.trades, close = COALESCE(excluded.close, close)"),
 }
 
 

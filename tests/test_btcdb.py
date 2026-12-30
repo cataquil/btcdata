@@ -3,7 +3,7 @@ import os
 
 import btcdb
 
-TABLES = {"liquidations", "spot_trades", "perp_trades", "hl_levels", "hl_summary", "flow_1m", "oi"}
+TABLES = {"liquidations", "spot_trades", "perp_trades", "hl_levels", "hl_summary", "flow_1m", "oi", "poly_book"}
 VIEWS = {"liquidations_v", "spot_trades_v", "perp_trades_v", "oi_v", "flow_1m_v"}
 
 
@@ -34,6 +34,7 @@ def test_every_insert_statement_matches_its_table(con):
         "oi_hist": (2, "Binance", 100.0, 5e6, 50000.0, "hist"),
         "hl_summary": (1, 50000.0, 10, 5, 8, 1e7, 2e7, 1e6, 2e6),
         "flow_1m": (60000, "perp", "OKX", 10.0, 4.0, 6.0, 2, 50000.0),
+        "poly_book": (1, 0, 0.55, 0.56, 100.0, 80.0, 0.44, 0.45, 80.0, 100.0, 50000.0),
     }
     assert set(rows) == set(btcdb.INSERT), "a new INSERT needs a row here"
     with con:
@@ -119,3 +120,10 @@ def test_import_csvs_adds_only_rows_older_than_the_database(tmp_path, monkeypatc
     assert [r[0] for r in con.execute("SELECT ts_ms FROM liquidations ORDER BY ts_ms")] == [1000, 5000]
     con.close()
     assert os.path.exists(data / "btc.db")
+
+
+def test_a_later_part_without_a_close_keeps_the_stored_close(con):
+    sql = btcdb.INSERT["flow_1m"]
+    con.execute(sql, (60_000, "perp", "Binance", 100.0, 0.0, 100.0, 1, 50000.0))
+    con.execute(sql, (60_000, "perp", "Binance", 0.0, 40.0, -40.0, 1, None))
+    assert con.execute("SELECT buy_usd, sell_usd, trades, close FROM flow_1m").fetchone() == (100.0, 40.0, 2, 50000.0)

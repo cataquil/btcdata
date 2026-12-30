@@ -37,3 +37,6 @@ htmlcov/
 
 # Study outputs (regenerate with the scripts in research/)
 research/out/
+
+# Private working notes
+PLAN.md

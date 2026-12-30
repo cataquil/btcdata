@@ -47,6 +47,7 @@ PERP_VOLUME = True
 _pending = {}   # (exch, order_key, is_buy) -> [ts_ms, qty, notional, fills]
 _perp_pending = {}  # (exch, ts_ms, is_buy) -> [first_seen_s, qty, notional, fills]
 _minute = {}    # (minute_ms, market, exch) -> [buy_usd, sell_usd, trades, last_px]
+_written = {}   # minute keys already written -> time written (a later part, e.g. a gap fill, keeps the close)
 _csv_buf = {TRADES_CSV: [], FLOW_CSV: [], PERP_CSV: []}
 DB = None  # btcdb.Writer when --csv (also logs to data\btc.db)
 HEADERS = {TRADES_CSV: "time_utc,exchange,side,qty,price,usd,fills\n",
@@ -199,7 +200,11 @@ async def flow_writer():
             b, s, n, px = _minute.pop(k)
             t = datetime.fromtimestamp(k[0] / 1000, tz=timezone.utc)
             rows.append(f"{t:%Y-%m-%d %H:%M},{k[1]},{k[2]},{b:.2f},{s:.2f},{b - s:.2f},{n},{px:.2f}\n")
-            dbrows.append((k[0], k[1], k[2], round(b, 2), round(s, 2), round(b - s, 2), n, round(px, 2)))
+            close = None if k in _written else round(px, 2)   # NULL = keep the close already stored
+            dbrows.append((k[0], k[1], k[2], round(b, 2), round(s, 2), round(b - s, 2), n, close))
+            _written[k] = now
+        for k in [k for k, w in _written.items() if w < now - 3_600_000]:
+            del _written[k]
         write_csv(FLOW_CSV, rows)
         if DB:
             DB.add_many("flow_1m", dbrows)  # also retries anything kept from a failed write
@@ -282,12 +287,76 @@ async def hyperliquid_spot():
             ka.cancel()
 
 
+# ---------- Binance gap filling ----------
+# Binance numbers its aggregated trades (field "a") without gaps. When the id jumps (we reconnected, or the
+# stream skipped), the missing trades are fetched from the REST API and counted like live ones, so busy
+# minutes are not short. Measured 2026-12-23: keepalive-ping drops during bursts had cost ~9% of Binance perp volume.
+BINANCE_REST = {"perp": "https://fapi.binance.com/fapi/v1/aggTrades", "spot": "https://api.binance.com/api/v3/aggTrades"}
+MAX_GAP_IDS = 200_000          # longer outages (process was down, VPN off for hours) are not filled
+_last_agg = {}                 # market -> last aggregated-trade id handled
+_gap_locks = {}
+
+
+def binance_new_id(market, a):
+    """Called for each live message. Returns False for a duplicate (already handled), else True,
+    starting a background fill if ids were skipped since the previous message."""
+    if a is None:
+        return True
+    last = _last_agg.get(market)
+    if last is not None and a <= last:
+        return False
+    _last_agg[market] = a
+    if last is not None and a > last + 1:
+        asyncio.get_running_loop().create_task(binance_fill_gap(market, last + 1, a - 1))
+    return True
+
+
+def _get_json(url):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "btcdata-spot-monitor/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read())
+
+
+async def binance_fill_gap(market, first, last):
+    n_ids = last - first + 1
+    if n_ids > MAX_GAP_IDS:
+        print(f"binance {market}: gap of {n_ids:,} trades is too long to fill, skipped", flush=True)
+        return
+    lock = _gap_locks.setdefault(market, asyncio.Lock())
+    async with lock:                       # one fill at a time per market (REST weight limits)
+        fid, n, usd = first, 0, 0.0
+        while fid <= last:
+            try:
+                rows = await asyncio.to_thread(_get_json, f"{BINANCE_REST[market]}?symbol=BTCUSDT&fromId={fid}&limit=1000")
+            except Exception as e:
+                print(f"binance {market}: gap fill failed at id {fid} ({n} of {n_ids} filled): {e!r}", flush=True)
+                return
+            if not rows:
+                break
+            for r in rows:
+                if r["a"] > last:
+                    break
+                q, p = float(r["q"]), float(r["p"])
+                if market == "perp":
+                    perp_fill("Binance", r["T"], not r["m"], q, p)
+                else:
+                    spot_trade("Binance", r["T"], r["T"], not r["m"], q, p)
+                n += 1
+                usd += q * p
+            fid = rows[-1]["a"] + 1
+            if fid <= last:
+                await asyncio.sleep(0.6)   # stay well under Binance's request-weight limit
+        print(f"binance {market}: filled a gap of {n:,} trades (${usd / 1e6:,.1f}M) from REST", flush=True)
+
+
 async def binance_spot():
-    async with websockets.connect("wss://stream.binance.com:9443/ws/btcusdt@aggTrade", ping_interval=20) as ws:
+    async with websockets.connect("wss://stream.binance.com:9443/ws/btcusdt@aggTrade",
+                                  ping_interval=20, ping_timeout=60) as ws:
         print("binance spot connected", flush=True)
         async for raw in ws:
             d = json.loads(raw)
-            if d.get("e") != "aggTrade":
+            if d.get("e") != "aggTrade" or not binance_new_id("spot", d.get("a")):
                 continue
             spot_trade("Binance", d["T"], d["T"], not d["m"], float(d["q"]), float(d["p"]))
 
@@ -295,10 +364,13 @@ async def binance_spot():
 # ---------- perp feeds (minute volume + large orders) ----------
 
 async def binance_perp():
-    async with websockets.connect("wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade", ping_interval=20) as ws:
+    async with websockets.connect("wss://fstream.binance.com/market/stream?streams=btcusdt@aggTrade",
+                                  ping_interval=20, ping_timeout=60) as ws:
         print("binance perp volume connected", flush=True)
         async for raw in ws:
             d = json.loads(raw)["data"]
+            if not binance_new_id("perp", d.get("a")):
+                continue
             q, p = float(d["q"]), float(d["p"])
             perp_fill("Binance", d["T"], not d["m"], q, p)
 

@@ -17,6 +17,8 @@ free public data files.
 | `spot_monitor.py` | Large taker orders (spot ≥ $10k, perp ≥ $100k) and per-minute taker buy/sell volume (CVD) for spot and perp | Coinbase, Binance, Bybit, Hyperliquid (spot); Binance, Bybit, OKX, Gate, Bitget, Hyperliquid (perp) |
 | `hl_liq_levels.py` | Hyperliquid liquidation-level map built from real wallet positions (leaderboard + active traders), every 5 min | Hyperliquid |
 | `oi_logger.py` | BTC perp open interest every minute, plus 5-minute history backfill | Binance, Bybit, OKX, Gate, Bitget, Hyperliquid |
+| `poly_recorder.py` | Best bid/ask of the 5-minute BTC Up/Down market every few seconds (read-only) | Polymarket, Binance |
+| `research/check_capture.py` | Hourly check of our per-minute volume against each exchange's candles, repairing missing or short minutes where possible | all venues above |
 | `btc_server.py` | Local web server for the dashboards (read-only on the database) | `data/btc.db` |
 
 Everything is written to `data/btc.db` (SQLite, WAL mode). See the docstring at the top of `btcdb.py`
@@ -61,7 +63,7 @@ The `data/` and `logs/` folders and the database are created on first run.
 ### All services in the background (Windows)
 
 ```powershell
-.\services\services.ps1 start            # start all five (hidden windows)
+.\services\services.ps1 start            # start all seven (hidden windows)
 .\services\services.ps1 status           # running?, uptime, last log line, errors
 .\services\services.ps1 restart btc_server
 .\services\services.ps1 logs oi_logger
@@ -87,6 +89,8 @@ python liq_stream.py BTCUSDT --csv data/liquidations.csv
 python spot_monitor.py --csv --quiet
 python hl_liq_levels.py --range-pct 50
 python oi_logger.py
+python poly_recorder.py
+python research/check_capture.py --every 60
 python btc_server.py            # then open http://localhost:8000
 ```
 
@@ -138,7 +142,8 @@ messages from `tests/fixtures/`. What is covered:
 |---|---|
 | `test_btcdb.py` | schema, open-interest live-vs-history precedence, two-part minutes adding up, the Writer keeping rows when the database can't be opened, CSV import |
 | `test_liq_stream.py` | each venue's liquidation side and size (Binance, OKX contracts, Gate negative size, Bitget USDT amount), OKX replay de-duplication, CSV/database rows |
-| `test_spot_monitor.py` | Coinbase maker→taker side flip, OKX/Gate contract sizes, Bitget snapshot skipping, fill grouping, per-minute totals |
+| `test_spot_monitor.py` | Coinbase maker→taker side flip, OKX/Gate contract sizes, Bitget snapshot skipping, fill grouping, per-minute totals, Binance gap filling |
+| `test_capture_repair.py` | short and missing minutes are repaired, never lowered, backed up first; the service resumes from its checkpoint |
 | `test_oi_logger.py` | every venue's open-interest parsing, missing prices, failing venues, Binance history windows (≤ 500 points), Bybit cursor paging |
 | `test_iceberg.py` | a made-up book where one level reloads (iceberg), one just shrinks, and one price is never shown (flash) |
 | `test_compare_samples.py` | flush / low / retest detection and labelling, the 20-minute and 0.25% rules |
@@ -157,6 +162,8 @@ database existed and is used by the `/map` page.
 btc_server.py  btc_flow.html  liq_map.html     web server + the two pages
 btcdb.py                                       SQLite schema and writer shared by the loggers
 liq_stream.py  spot_monitor.py  hl_liq_levels.py  oi_logger.py   loggers
+poly_recorder.py                               Polymarket order-book logger
+research/                                      capture check and repair, OI divergence study
 perp_monitor.py                                terminal tape
 keep_awake.py                                  stops Windows sleeping while loggers run
 services/                                      start/stop/status + autostart (PowerShell)
@@ -164,6 +171,10 @@ quotes/                                        order-book research
 dashboard/                                     spreadsheet export
 data/  logs/                                   created at runtime (git-ignored)
 ```
+
+## Changes
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

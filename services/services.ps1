@@ -1,5 +1,5 @@
 <#
-Manage the five BTC background services.
+Manage the seven BTC background services.
 
   .\services.ps1 status              what is running, since when, last log line
   .\services.ps1 start   [name]      start everything (or one) that is not already running
@@ -7,7 +7,7 @@ Manage the five BTC background services.
   .\services.ps1 restart [name]      stop, then start
   .\services.ps1 logs    <name>      show the last 30 log lines of one service
 
-Names: liq_stream, hl_liq_levels, spot_monitor, btc_server, oi_logger
+Names: liq_stream, hl_liq_levels, spot_monitor, btc_server, oi_logger, capture_check, poly_recorder
 
 Each service runs as a hidden python process. On start, the previous log is renamed to
 <name>.<yyyyMMdd-HHmmss>.log so every run keeps its own log (build_history.py reads them).
@@ -38,11 +38,13 @@ $Services = @(
     @{ Name = 'spot_monitor';  Dir = $Root; Script = 'spot_monitor.py';  Args = @('--csv', '--quiet') }
     @{ Name = 'btc_server';    Dir = $Root; Script = 'btc_server.py';    Args = @() }
     @{ Name = 'oi_logger';     Dir = $Root; Script = 'oi_logger.py';     Args = @() }
+    @{ Name = 'capture_check'; Dir = $Root; Script = 'research\check_capture.py'; Args = @('--every', '60') }   # hourly volume check vs exchange candles
+    @{ Name = 'poly_recorder'; Dir = $Root; Script = 'poly_recorder.py'; Args = @() }   # Polymarket 5-min BTC Up/Down book, read-only
 )
 
 if ($Name) {
     $Services = @($Services | Where-Object { $_.Name -eq $Name })
-    if (-not $Services) { Write-Host "Unknown service '$Name'. Use liq_stream, hl_liq_levels, spot_monitor, btc_server or oi_logger."; exit 1 }
+    if (-not $Services) { Write-Host "Unknown service '$Name'. Use liq_stream, hl_liq_levels, spot_monitor, btc_server, oi_logger, capture_check or poly_recorder."; exit 1 }
 }
 
 function Get-ServiceProcess($s) {
