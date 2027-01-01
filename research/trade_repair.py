@@ -63,25 +63,20 @@ def okx(a, b):
 
 
 def gate(a, b):
-    out = {}
-
-    def window(s, e):                                     # whole seconds, both ends included
-        rows = get(f"https://api.gateio.ws/api/v4/futures/usdt/trades?contract=BTC_USDT&from={s}&to={e}&limit=1000")
-        time.sleep(0.05)
-        if len(rows) >= 1000:
-            if e > s:
-                mid = (s + e) // 2
-                window(s, mid)
-                window(mid + 1, e)
-                return
-            raise RuntimeError(f"Gate: more than 1000 trades in second {s}")
+    """Paged by offset. Splitting busy windows down to one second lost that second: Gate returns nothing when from == to."""
+    out, offset = {}, 0
+    while True:
+        rows = get("https://api.gateio.ws/api/v4/futures/usdt/trades?contract=BTC_USDT"
+                   f"&from={a // 1000}&to={-(-b // 1000)}&limit=1000&offset={offset}")
         for r in rows:
             ts = round(float(r["create_time_ms"]) * 1000)   # REST gives seconds with ms decimals
             if a <= ts < b:
                 size = float(r["size"])
                 out[r["id"]] = (ts, size > 0, abs(size) * GATE_CT * float(r["price"]), float(r["price"]))
-    window(a // 1000, (b - 1) // 1000)
-    return out
+        if len(rows) < 1000:
+            return out
+        offset += 1000
+        time.sleep(0.05)
 
 
 def bitget(a, b):

@@ -88,3 +88,22 @@ def test_the_service_resumes_from_its_checkpoint_in_chunks(tmp_path, monkeypatch
     assert all(b - a <= cc.CHUNK_MINUTES * cc.MIN for a, b in windows) and len(windows) == 3
     assert all(windows[i][1] == windows[i + 1][0] for i in range(len(windows) - 1))   # no gaps, no overlaps
     assert cc.load_checkpoint() == t1
+
+
+def test_gate_pages_through_a_second_with_more_than_1000_trades(monkeypatch):
+    a = 1_798_653_060_000
+    trades = [{"id": i, "create_time_ms": f"{a / 1000 + 5 + i / 10_000:.3f}", "size": 1 if i % 2 else -1, "price": "50000"}
+              for i in range(2500)]                         # all inside one second
+
+    def fake_get(url):
+        q = dict(x.split("=") for x in url.split("?")[1].split("&"))
+        if q["from"] == q["to"]:
+            return []                                       # what Gate does
+        o = int(q.get("offset", 0))
+        return trades[::-1][o:o + int(q["limit"])]
+
+    monkeypatch.setattr(cc.trade_repair, "get", fake_get)
+    monkeypatch.setattr(cc.trade_repair.time, "sleep", lambda s: None)
+    out = cc.trade_repair.gate(a, a + 60_000)
+    assert len(out) == 2500
+    assert sum(t[1] for t in out.values()) == 1250          # half of them buys
